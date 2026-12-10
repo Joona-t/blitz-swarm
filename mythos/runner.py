@@ -270,12 +270,24 @@ async def _run_mythos_loop(task: str, cfg: MythosConfig, prior_findings: str = "
             print(f"  Verifier gate: {note}")
         artifact_mod.write_verification(run_dir, verification, round_n=round_n)
 
+        round_in_tok = (
+            int(getattr(plan, "input_tokens", 0) or 0)
+            + sum(int(getattr(o, "input_tokens", 0) or 0) for o in executor_outputs)
+            + int(getattr(verification, "input_tokens", 0) or 0)
+        )
+        round_out_tok = (
+            int(getattr(plan, "output_tokens", 0) or 0)
+            + sum(int(getattr(o, "output_tokens", 0) or 0) for o in executor_outputs)
+            + int(getattr(verification, "output_tokens", 0) or 0)
+        )
         history.append({
             "round": round_n,
             "verdict": verification.verdict,
             "exec_cost_usd": None if round_exec_cost is None else round(round_exec_cost, 4),
             "verifier_cost_usd": None if verification.cost_usd is None else round(verification.cost_usd, 4),
             "cumulative_cost_usd": round(budget.spent_usd, 4),
+            "input_tokens": round_in_tok,
+            "output_tokens": round_out_tok,
         })
 
         # --- Decide: pass, replan, or out of rounds ---

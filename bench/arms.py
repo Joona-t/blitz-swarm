@@ -30,7 +30,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-ARMS = ("S", "B0", "B1", "B2", "B3")
+ARMS = ("S", "B0", "B1", "B1G", "B2", "B3")
 B1_MIN_CALLS, B1_MAX_CALLS = 3, 9
 
 REPORT_TASK = (
@@ -72,6 +72,7 @@ class ArmContext:
     system_prompt: str = ""           # researcher system prompt; "" = load the swarm's
     judge_cache: dict = field(default_factory=dict)
     budget_by_key: dict = field(default_factory=dict)   # prompt_key -> B1 output-token budget (per tier)
+    grounding_fetch: object = None    # optional injectable HTTP fetch for B1G grounded arm
 
 
 def prompt_key(topic: str) -> str:
@@ -310,7 +311,47 @@ def run_b3(ctx: ArmContext, topic: str):
     return _finish(ctx, "B3", topic, merged, drafts, log, started)
 
 
-_SYNC = {"B0": run_b0, "B1": run_b1, "B2": run_b2, "B3": run_b3}
+def run_b1g(ctx: ArmContext, topic: str):
+    """Grounded B1 arm: read-only EvidenceStore retrieval + draft -> critique -> revise.
+
+    Enables fair equal-tools comparison against grounded Blitz-Swarm v0.5 (`S`).
+    """
+    from grounding import EvidenceStore, GroundingEngine, heuristic_search_queries
+
+    started = time.monotonic()
+    log = _log_for(ctx, topic)
+    system, _ = _researcher_setup(ctx, topic)
+    store = EvidenceStore()
+    g_cfg = getattr(ctx.cfg, "grounding", None)
+    providers = tuple(getattr(g_cfg, "providers", ("arxiv", "openalex", "wikipedia")))
+    engine = GroundingEngine(
+        providers=providers,
+        fetch=ctx.grounding_fetch,
+        cache_path=ctx.run_dir / "grounding_cache.json",
+        offline=bool(getattr(g_cfg, "offline", False)) if ctx.grounding_fetch is None else False,
+        max_results_per_query=int(getattr(g_cfg, "max_results_per_query", 3)),
+    )
+    queries = heuristic_search_queries(topic, providers=engine.providers, max_queries=3)
+    engine.retrieve(queries, store)
+    ev_block = store.format_context()
+    ev_prefix = f"{ev_block}\n\n" if ev_block else ""
+
+    draft = _generate(ctx, log, "draft", ev_prefix + REPORT_TASK.format(topic=topic), system)
+    while True:
+        critique = _generate(ctx, log, "critique", ev_prefix + CRITIQUE_TASK.format(topic=topic, draft=draft), system)
+        draft = _generate(ctx, log, "revise",
+                          ev_prefix + REVISE_TASK.format(topic=topic, draft=draft, critique=critique), system)
+        if (log.calls - log.errored) + 2 > B1_MAX_CALLS:
+            break
+        if log.finished_gen_output_tokens >= ctx.budget_by_key.get(prompt_key(topic), ctx.output_token_budget):
+            break
+    bib = store.format_bibliography()
+    if bib:
+        draft = draft.rstrip() + "\n\n" + bib
+    return _finish(ctx, "B1G", topic, draft, [], log, started)
+
+
+_SYNC = {"B0": run_b0, "B1": run_b1, "B1G": run_b1g, "B2": run_b2, "B3": run_b3}
 
 
 def make_arm(name: str, ctx: ArmContext | None):
@@ -353,4 +394,4 @@ def tier_budgets(run_dir: Path, slate) -> dict[str, int]:
 
 
 __all__ = ["ARMS", "ArmContext", "ArmError", "make_arm", "prompt_key", "tier_budgets",
-           "run_b0", "run_b1", "run_b2", "run_b3", "B1_MIN_CALLS", "B1_MAX_CALLS"]
+           "run_b0", "run_b1", "run_b1g", "run_b2", "run_b3", "B1_MIN_CALLS", "B1_MAX_CALLS"]

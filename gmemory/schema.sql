@@ -174,3 +174,43 @@ CREATE INDEX IF NOT EXISTS idx_iqi_query             ON insight_query_index(quer
 CREATE INDEX IF NOT EXISTS idx_insights_validated    ON insights(last_validated_at DESC);
 CREATE INDEX IF NOT EXISTS idx_insights_conf         ON insights(confidence DESC);
 CREATE INDEX IF NOT EXISTS idx_utterances_query      ON utterances(query_id);
+
+-- Tier 3b — Subtask-level procedural skills (v0.5 WP4; Feng 2608.20274 + Wang OEP 2605.18930)
+CREATE TABLE IF NOT EXISTS subtask_skills (
+    id                  TEXT PRIMARY KEY,
+    subtask_type        TEXT NOT NULL,          -- 'retrieval_query' | 'citation_verification' | 'contradiction_resolution' | 'synthesis_structure' | 'domain_analysis'
+    skill_text          TEXT NOT NULL,
+    specificity         REAL NOT NULL DEFAULT 0.0,
+    abstractness        REAL NOT NULL DEFAULT 0.0,
+    utility_score       REAL NOT NULL DEFAULT 0.0,
+    provenance_query_id TEXT NOT NULL REFERENCES queries(id) ON DELETE CASCADE,
+    grounding_ratio     REAL,
+    transfer_validated  INTEGER NOT NULL DEFAULT 0,
+    transfer_gain       REAL,
+    poison_flagged      INTEGER NOT NULL DEFAULT 0,
+    poison_reason       TEXT NOT NULL DEFAULT '',
+    created_at          REAL NOT NULL
+);
+
+CREATE VIRTUAL TABLE IF NOT EXISTS subtask_skills_fts USING fts5(
+    skill_text, subtask_type, content='subtask_skills', content_rowid='rowid', tokenize='porter unicode61'
+);
+
+CREATE TRIGGER IF NOT EXISTS subtask_skills_ai AFTER INSERT ON subtask_skills BEGIN
+    INSERT INTO subtask_skills_fts(rowid, skill_text, subtask_type)
+        VALUES (new.rowid, new.skill_text, new.subtask_type);
+END;
+CREATE TRIGGER IF NOT EXISTS subtask_skills_ad AFTER DELETE ON subtask_skills BEGIN
+    INSERT INTO subtask_skills_fts(subtask_skills_fts, rowid, skill_text, subtask_type)
+        VALUES('delete', old.rowid, old.skill_text, old.subtask_type);
+END;
+CREATE TRIGGER IF NOT EXISTS subtask_skills_au AFTER UPDATE ON subtask_skills BEGIN
+    INSERT INTO subtask_skills_fts(subtask_skills_fts, rowid, skill_text, subtask_type)
+        VALUES('delete', old.rowid, old.skill_text, old.subtask_type);
+    INSERT INTO subtask_skills_fts(rowid, skill_text, subtask_type)
+        VALUES (new.rowid, new.skill_text, new.subtask_type);
+END;
+
+CREATE INDEX IF NOT EXISTS idx_subtask_skills_utility ON subtask_skills(utility_score DESC)
+    WHERE poison_flagged = 0 AND transfer_validated = 1;
+CREATE INDEX IF NOT EXISTS idx_subtask_skills_type    ON subtask_skills(subtask_type);

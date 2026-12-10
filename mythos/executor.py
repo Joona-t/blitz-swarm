@@ -25,6 +25,8 @@ class ExecutorOutput:
     confidence: float
     cost_usd: float | None = None     # None = provider did not report cost
     tokens: int = 0
+    input_tokens: int = 0
+    output_tokens: int = 0
     elapsed_s: float = 0.0
     raw: dict = field(default_factory=dict)
     error: str | None = None
@@ -77,6 +79,8 @@ def run_executor(sub_spec: dict, config: MythosConfig) -> ExecutorOutput:
             confidence=0.0,
             cost_usd=res.cost_usd,
             tokens=res.tokens,
+            input_tokens=res.input_tokens,
+            output_tokens=res.output_tokens,
             elapsed_s=res.elapsed_s,
             error=res.error or "executor returned no JSON",
         )
@@ -90,6 +94,8 @@ def run_executor(sub_spec: dict, config: MythosConfig) -> ExecutorOutput:
         confidence=float(parsed.get("confidence", 0.0)),
         cost_usd=res.cost_usd,
         tokens=res.tokens,
+        input_tokens=res.input_tokens,
+        output_tokens=res.output_tokens,
         elapsed_s=res.elapsed_s,
         raw=parsed,
     )

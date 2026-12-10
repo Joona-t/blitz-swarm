@@ -22,9 +22,11 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from backends import AgentCall, make_provider_backend
+from backends import AgentCall, make_provider_backend, make_role_router
 from backends.models import ResolvedModel, resolve_model
 from config import load_config
+
+_DEFAULT_MAKE_PROVIDER_BACKEND = make_provider_backend
 
 # Path to prompts/ relative to this file
 PROMPTS_DIR = Path(__file__).parent / "prompts"
@@ -98,7 +100,13 @@ def invoke(
         resolved = resolve_role_model(model_role, tier, cfg, mode_backend=mode_backend)
         provider = cfg.backend.get_provider(resolved.backend_id)
         sandbox = os.environ.get("BLITZ_SANDBOX") or provider.sandbox
-        backend = make_provider_backend(resolved.backend_id, cfg, sandbox=sandbox)
+        # Route through RoleRouter so `[models] <role>_provider` pins (e.g.
+        # verifier_provider for cross-family verification) work in Mythos mode.
+        # If a test monkeypatches make_provider_backend on this module, honour it.
+        if make_provider_backend is not _DEFAULT_MAKE_PROVIDER_BACKEND:
+            backend = make_provider_backend(resolved.backend_id, cfg, sandbox=sandbox)
+        else:
+            backend = make_role_router(resolved.backend_id, cfg, sandbox=sandbox)
         schema = json.loads(schema_json)
     except Exception as e:
         return InvokeResult(
@@ -123,6 +131,7 @@ def invoke(
         approval_policy=provider.approval_policy,
         reasoning_effort=resolved.effort or provider.reasoning_effort or None,
         ephemeral=provider.ephemeral,
+        max_turns=max_turns,
     ))
 
     parsed = res.parsed
