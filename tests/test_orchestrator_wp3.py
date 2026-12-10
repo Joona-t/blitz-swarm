@@ -107,6 +107,7 @@ def test_selector_pairwise_judgements_fan_out_concurrently():
     cfg = load_config()
     cfg.selector.n_judges = 2
     cfg.selector.granularity = "whole"
+    cfg.selector.both_orders = False
     fake = FakeBackend(delay=0.2)   # 3 spans -> 3 pairs x 2 judges = 6 x 0.2 s = 1.2 s sequential
     outputs = [_researcher_output(i, f"Finding number {i} with distinct body text {'x' * i}.")
                for i in range(3)]
@@ -366,6 +367,11 @@ def _run(monkeypatch, tmp_path, fake: FakeBackend, *, max_rounds=3, halt=False, 
     cfg.judge_ensemble.min_rounds = 1
     cfg.judge_ensemble.halt = halt
     cfg.selector.n_judges = 1
+    cfg.selector.both_orders = False
+    cfg.grounding.enabled = False
+    cfg.deliberation.crux_routing = False
+    cfg.deliberation.ems_stopping = False
+    cfg.deliberation.post_synthesis_audit = False
     monkeypatch.setattr(orchestrator, "load_config", lambda *a, **kw: cfg)
     path = asyncio.run(run_swarm("Topic under test", max_rounds=max_rounds, use_redis=False,
                                  use_llm_plan=False, backend_id="codex"))

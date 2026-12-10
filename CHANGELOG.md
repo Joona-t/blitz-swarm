@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.5.0] — 2026-12-10 "Grounded SOTA"
+
+Audit & upgrade cut from `next/v0.4` (`6702103`). Trail: `BUGS_AND_ITERATIONS.md` ITER-V05.
+
+- **WP0 baseline defect fixes:** `_blitz_swarm_version()` prefers local `pyproject.toml` over stale site-packages metadata; `[swarm].context_budget_chars = 48000` decouples blackboard context from `[memory].max_context_tokens` (fixing 8k-char truncation); `[swarm].planner_timeout_seconds = 180` + `RoleRouter` + `shared_outline` on `BlitzAgent` + no wasted `max_agents` slot when `judge_ensemble` replaces `quality_judge`; `ClaudeCLIBackend` enforces minimum `max_turns=2` when native `--json-schema` is passed; `mythos/_invoke.py` routes through `RoleRouter`, forwards `max_turns`, and threads real `input_tokens`/`output_tokens` into `metrics.json`; `mythos/verifier.py` adds POSIX CPU/FSIZE resource limits on `run_artifact_tests`.
+- **WP1 read-only grounding (`grounding/`):** stdlib-only `EvidenceStore` (`[S#]` handles, quote verification, fenced context, bibliography, `.evidence.json`), SSRF-hardened zero-key providers (`arxiv`, `openalex`, `crossref`, `wikipedia`, `fetch_url_source`), two-phase query planning (`plan_and_retrieve`), and deterministic Grounding Gate (`verify_agent_output_grounding`).
+- **WP2 SOTA deliberation & stopping (`mechanisms/{crux,stopping,cascade_guard}.py`):** blinded evaluators (`blind_evaluators`), crux extraction & pivotal-vote routing (`extract_cruxes`, `select_pivotal_cruxes`, `tri_state_decision`, exact Clopper-Pearson upper bound), `EMSJudgePanel` safe-lead stopping, `CITETracker` anytime-valid mode certification, `BestRoundSelector` (marginal-gain saturation + overthinking-regression rescue), and `CascadeGuard` evidence-seeded Green root of trust, contrastive subject check (fixing false-Red blocks), real `parent_claim_ids` taint propagation, and `verify_yellow` + telemetry.
+- **WP3 Select-Then-Patch & Post-Synthesis Faithfulness Audit (`mechanisms/selector_synth.py`, `grounding/post_audit.py`):** both-order position-bias check (`order_flips` → tie), enforced `candidate_cap`, deterministic SHA-256 pairing order, grounded claim grafting from non-winning spans, `smooth_fn` hook, and post-synthesis citation audit + Minority-Claim Survival (`.audit.json`).
+- **WP4 subtask G-Memory & evolve safeguards (`gmemory/skills.py`, `evolve/`):** subtask-level text skills with `utility = specificity × abstractness`, prompt-injection/OEP poisoning screen, and held-out transfer gate; GEPA single-slot targeting + 150-word critique cap + `ChangePointStopper`; `evolve/aflow_search.py` deprecated.
+- **WP5 fault-injection & grounded bench (`bench/arms.py::B1G`, `tests/test_fault_injection.py`):** grounded single-agent `B1G` arm for fair equal-tools comparison and end-to-end adversarial fault-injection test suite.
+
 ## [0.4.0] — 2026-11-04 "Any harness, any provider"
 
 Plan of record: `docs/audit/2026-11-04/PLAN.md` (nine work packages), from the audit

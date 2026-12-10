@@ -54,6 +54,8 @@ class Verification:
     confidence: float
     cost_usd: float | None = None     # None = provider did not report cost
     tokens: int = 0
+    input_tokens: int = 0
+    output_tokens: int = 0
     elapsed_s: float = 0.0
     raw: dict = field(default_factory=dict)
     error: str | None = None
@@ -137,10 +139,22 @@ def run_artifact_tests(executor_outputs: list, *, timeout_s: int = 120) -> dict:
             cmd = [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", *test_files]
         except ImportError:
             cmd = [sys.executable, "-m", "unittest", "discover", "-p", "test_*.py"]
+        def _limit_resources() -> None:
+            try:
+                import resource
+                cpu = max(5, int(timeout_s))
+                resource.setrlimit(resource.RLIMIT_CPU, (cpu, cpu))
+                # Cap file writes to 32 MB inside the scratch dir.
+                resource.setrlimit(resource.RLIMIT_FSIZE, (32 * 1024 * 1024, 32 * 1024 * 1024))
+            except Exception:
+                pass
+
         try:
             proc = subprocess.run(
                 cmd, cwd=tmp, capture_output=True, text=True, timeout=timeout_s,
-                env={"PATH": "/usr/bin:/bin", "PYTHONDONTWRITEBYTECODE": "1"},
+                env={"PATH": "/usr/bin:/bin", "PYTHONDONTWRITEBYTECODE": "1",
+                     "HOME": str(tmp), "TMPDIR": str(tmp)},
+                preexec_fn=_limit_resources if sys.platform != "win32" else None,
             )
         except subprocess.TimeoutExpired:
             result.update(ran=True, passed=False, returncode=None,
@@ -279,6 +293,8 @@ def verify(
             confidence=0.0,
             cost_usd=res.cost_usd,
             tokens=res.tokens,
+            input_tokens=res.input_tokens,
+            output_tokens=res.output_tokens,
             elapsed_s=res.elapsed_s,
             error=res.error,
         ), config, mechanical=mechanical)
@@ -293,6 +309,8 @@ def verify(
         confidence=float(parsed.get("confidence", 0.0)),
         cost_usd=res.cost_usd,
         tokens=res.tokens,
+        input_tokens=res.input_tokens,
+        output_tokens=res.output_tokens,
         elapsed_s=res.elapsed_s,
         raw=parsed,
     ), config, mechanical=mechanical)

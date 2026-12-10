@@ -26,10 +26,20 @@ class Plan:
     raw: dict = field(default_factory=dict)
     cost_usd: float | None = None     # None = provider did not report cost
     tokens: int = 0
+    input_tokens: int = 0
+    output_tokens: int = 0
     error: str | None = None
 
     @classmethod
-    def from_parsed(cls, parsed: dict, cost_usd: float | None, tokens: int = 0) -> "Plan":
+    def from_parsed(
+        cls,
+        parsed: dict,
+        cost_usd: float | None,
+        tokens: int = 0,
+        *,
+        input_tokens: int = 0,
+        output_tokens: int = 0,
+    ) -> "Plan":
         return cls(
             task_summary=parsed.get("task_summary", ""),
             sub_specs=list(parsed.get("sub_specs", [])),
@@ -40,10 +50,20 @@ class Plan:
             raw=parsed,
             cost_usd=cost_usd,
             tokens=tokens,
+            input_tokens=input_tokens,
+            output_tokens=output_tokens,
         )
 
     @classmethod
-    def errored(cls, error: str, cost_usd: float | None = None, tokens: int = 0) -> "Plan":
+    def errored(
+        cls,
+        error: str,
+        cost_usd: float | None = None,
+        tokens: int = 0,
+        *,
+        input_tokens: int = 0,
+        output_tokens: int = 0,
+    ) -> "Plan":
         return cls(
             task_summary="",
             sub_specs=[],
@@ -53,6 +73,8 @@ class Plan:
             confidence=0.0,
             cost_usd=cost_usd,
             tokens=tokens,
+            input_tokens=input_tokens,
+            output_tokens=output_tokens,
             error=error,
         )
 
@@ -87,8 +109,20 @@ def decompose(task: str, config: MythosConfig, *, prior_findings: str = "") -> P
     )
 
     if res.parsed is None:
-        return Plan.errored(res.error or "planner returned no JSON", cost_usd=res.cost_usd, tokens=res.tokens)
-    return Plan.from_parsed(res.parsed, cost_usd=res.cost_usd, tokens=res.tokens)
+        return Plan.errored(
+            res.error or "planner returned no JSON",
+            cost_usd=res.cost_usd,
+            tokens=res.tokens,
+            input_tokens=res.input_tokens,
+            output_tokens=res.output_tokens,
+        )
+    return Plan.from_parsed(
+        res.parsed,
+        cost_usd=res.cost_usd,
+        tokens=res.tokens,
+        input_tokens=res.input_tokens,
+        output_tokens=res.output_tokens,
+    )
 
 
 def replan(
@@ -157,5 +191,17 @@ def replan(
     )
 
     if res.parsed is None:
-        return Plan.errored(res.error or "replanner returned no JSON", cost_usd=res.cost_usd, tokens=res.tokens)
-    return Plan.from_parsed(res.parsed, cost_usd=res.cost_usd, tokens=res.tokens)
+        return Plan.errored(
+            res.error or "replanner returned no JSON",
+            cost_usd=res.cost_usd,
+            tokens=res.tokens,
+            input_tokens=res.input_tokens,
+            output_tokens=res.output_tokens,
+        )
+    return Plan.from_parsed(
+        res.parsed,
+        cost_usd=res.cost_usd,
+        tokens=res.tokens,
+        input_tokens=res.input_tokens,
+        output_tokens=res.output_tokens,
+    )

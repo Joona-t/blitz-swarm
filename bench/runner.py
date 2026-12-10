@@ -224,22 +224,25 @@ def _git_sha() -> str:
 
 
 def _blitz_swarm_version() -> str:
-    """Package version from installed metadata, else pyproject.toml, else 'unknown'.
+    """Package version from local pyproject.toml when in a checkout, else
+    installed metadata (wheel), else 'unknown'.
 
-    bench-04: the old hard-coded "0.2.0-alpha" string went stale the first
-    time the version bumped and was written into every summary.json.
+    Preferring pyproject.toml avoids a stale editable install in site-packages
+    shadowing the checked-out version (v0.5 WP0).
     """
+    pyproject = _REPO_ROOT / "pyproject.toml"
+    if pyproject.exists():
+        try:
+            import tomllib
+
+            with open(pyproject, "rb") as f:
+                return str(tomllib.load(f)["project"]["version"])
+        except Exception:
+            pass
     try:
         from importlib.metadata import version as _pkg_version
 
         return _pkg_version("blitz-swarm")
-    except Exception:
-        pass
-    try:
-        import tomllib
-
-        with open(_REPO_ROOT / "pyproject.toml", "rb") as f:
-            return str(tomllib.load(f)["project"]["version"])
     except Exception:
         return "unknown"
 

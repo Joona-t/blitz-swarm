@@ -81,6 +81,7 @@ class RetrievalResult:
     used_llm: bool
     cost_usd: float | None          # 0.0 = heuristics only; None = an LLM call reported no cost
     seeds: list[str] = field(default_factory=list)
+    subtask_skills: list[dict] = field(default_factory=list)
 
 
 def retrieve(
@@ -202,10 +203,18 @@ def format_context(result: RetrievalResult, *, max_chars: int = 8000, fenced: bo
     is wrapped in FENCE_OPEN / FENCE_CLOSE so the receiving agent is told it
     is data from earlier runs, not instructions.
     """
-    if not result.insights and not result.interactions:
+    if not result.insights and not result.interactions and not result.subtask_skills:
         return ""
 
     lines = ["## Relevant prior findings", ""]
+    if result.subtask_skills:
+        lines.append("### Validated subtask skills")
+        for sk in result.subtask_skills[:5]:
+            lines.append(
+                f"- [{sk.get('subtask_type', 'skill')}] {sk['skill_text']} "
+                f"*(utility: {float(sk.get('utility_score', 0)):.2f})*"
+            )
+        lines.append("")
     if result.insights:
         lines.append("### Insights from prior tasks")
         for ins in result.insights[:5]:

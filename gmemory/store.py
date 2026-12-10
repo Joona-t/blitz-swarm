@@ -27,6 +27,7 @@ from gmemory.migrate import is_legacy, migrate_db
 from gmemory.promotion import evaluate_candidates, prune_stale_candidates
 from gmemory.query_graph import QueryGraph
 from gmemory.retrieval import LLM_OPS_THRESHOLD, RetrievalResult, format_context, retrieve
+from gmemory.skills import SkillStore
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 UTTERANCE_CONTENT_CHARS = 500
@@ -120,6 +121,7 @@ class MemoryStore:
         self._llm = llm              # "auto" -> built lazily once the store is warm
         self.qg = QueryGraph(db, embedder=embedder, link_threshold=self.settings.link_threshold)
         self.ig = InsightGraph(db, embedder=embedder)
+        self.skills = SkillStore(db)
 
     # ------------------------------------------------------------------
     # Construction
@@ -193,8 +195,23 @@ class MemoryStore:
         )
 
     def context_for(self, topic: str) -> tuple[str, RetrievalResult]:
-        """Fenced `## Relevant prior findings` block ("" when nothing) + the raw result."""
+        """Fenced `## Relevant prior findings` block ("" when nothing) + the raw result.
+
+        Includes transfer-validated, utility-scored subtask skills when present
+        (v0.5 WP4; Feng 2608.20274).
+        """
         result = self.retrieve(topic)
+        validated_skills = self.skills.retrieve_skills(topic, limit=3, require_transfer=True)
+        if validated_skills:
+            result.subtask_skills = [
+                {
+                    "id": s.id,
+                    "subtask_type": s.subtask_type,
+                    "skill_text": s.skill_text,
+                    "utility_score": s.utility_score,
+                }
+                for s in validated_skills
+            ]
         return format_context(result, max_chars=self.settings.max_context_chars, fenced=True), result
 
     def stats(self) -> dict:
@@ -278,6 +295,7 @@ class MemoryStore:
                 self.db, cluster_thresh=self.settings.dedup_threshold,
             )
             prune_stale_candidates(self.db)
+            self.skills.extract_from_run(qid, topic, trace_rounds, status)
 
         report.eviction = self.maybe_run_eviction()
         return report

@@ -13,8 +13,13 @@ timeout_seconds = 300
 # The synthesizer reads everything and writes the most; it gets its own
 # budget (0 = twice timeout_seconds). Live 2026-11-04: Codex needed > 300 s.
 synthesizer_timeout_seconds = 600
+# Deep-tier planner calls take 60-240s live (30s hardcoded timeout guaranteed fallback).
+planner_timeout_seconds = 180
+# Inter-agent context window budget in characters (~12k tokens), decoupled from
+# [memory].max_context_tokens so researchers aren't truncated to ~170 words each.
+context_budget_chars = 48000
 max_agents = 10
-quality_profile = "max"
+quality_profile = "balanced"
 # Domain preset for role prompts. Loads from prompts/<domain>/.
 # Built-in: "general" (default), "crypto" (v0.1.x trading-research preset).
 # Custom domains: drop a folder in prompts/ with the same role files.
@@ -182,6 +187,31 @@ halt = false
 enabled = true
 granularity = "section"
 n_judges = 3
+both_orders = true
+candidate_cap = 5
+patch_unique_grounded = true
+
+[grounding]
+# Zero-key, stdlib-only read-only search/fetch + EvidenceStore (v0.5).
+# Researchers plan queries; the harness fetches excerpts and injects fenced
+# [S#] handles. Disable with --no-grounding for offline/ablation runs.
+enabled = true
+providers = ["arxiv", "openalex", "crossref", "wikipedia"]
+max_queries_per_agent = 3
+max_results_per_query = 3
+offline = false
+llm_query_planning = true
+check_external_citations = true
+cache_path = "bench/cache/grounding.json"
+
+[deliberation]
+# v0.5 SOTA deliberation, stopping, and post-synthesis faithfulness gates.
+blind_evaluators = true
+crux_routing = true
+max_cruxes_per_round = 3
+ems_stopping = true
+best_round_return = true
+post_synthesis_audit = true
 
 [memory]
 max_context_tokens = 2000

@@ -2,19 +2,25 @@
 
 **A parallel multi-agent research swarm that runs on the CLIs you already pay for. Consensus mode (researchers → critics → judges → synthesizer) and Mythos mode (planner → parallel executors → verifier), one config-driven model/provider layer, a memory that actually runs, and an honest set of limits.**
 
-[![Tests](https://img.shields.io/badge/tests-745_passing_·_14_skipped-brightgreen)](#testing)
-[![Version](https://img.shields.io/badge/version-v0.3.0-blue)](CHANGELOG.md)
+[![Tests](https://img.shields.io/badge/tests-979_passing_·_17_skipped-brightgreen)](#testing)
+[![Version](https://img.shields.io/badge/version-v0.5.0-blue)](CHANGELOG.md)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
 ---
 
 ## Abstract
 
-Blitz-Swarm fires LLM agents in parallel as subprocesses of local CLIs (Claude Code, Codex, Gemini, Ollama, any OpenAI-compatible server, any CLI you can describe with an argv template), shares their outputs through a blackboard, and iterates toward consensus with every dissenting vote preserved. Nothing in it calls a paid token API on a default path.
+Blitz-Swarm is a zero-dependency (stdlib-only core) grounded multi-agent research swarm that runs on the local CLIs or open-weight servers you already run (Claude Code, Codex, Gemini, Ollama, vLLM/OpenAI-HTTP, ACP v1, or any argv-template CLI). Nothing calls a paid token API on a default path.
 
-v0.3.0 is the "Fable remediation" release. An adversarial audit (2026-10-11, 47 verified findings — `docs/plans/2026-10-11-fable-remediation.md`) found that two of the three documented memory tiers never ran, that Mythos mode's planner and verifier never ran on the deep model the docs promised, that the README diagram described a stopping rule the code did not implement, and that model names were hard-coded in 12 files. v0.3.0 fixes those: every model is resolved from `blitz.toml` through one function (`backends/models.py`), the G-Memory store is wired into both modes and retrieves on stdlib SQLite FTS5 with no optional dependency, the blackboard is read back for every context, round-1 staging is announced as the data dependency it is, and Mythos mode runs its planner and verifier on **Fable 5.1 (`fable`, effort `max`) on the Claude CLI** by default.
+**v0.5.0 ("Grounded SOTA")** upgrades the research architecture from flat tool-less consensus to a verified evidence-and-crux pipeline:
+- **Zero-key read-only grounding (`grounding/`)**: two-phase query planning + concurrent SSRF-hardened retrieval across arXiv, OpenAlex, Crossref, and Wikipedia into a per-run `EvidenceStore` (`[S1]`, `[S2]`, ...), working uniformly across every backend including bare local models.
+- **Deterministic Grounding Gate & Post-Synthesis Faithfulness Audit (`grounding/post_audit.py`)**: verifies every `[S#]` handle and raw arXiv/DOI/URL citation on *both* researchers and final synthesis (addressing Hirsch et al. EMNLP 2026: 84.7% of report errors originate at synthesis), and automatically preserves any grounded minority claim dropped during synthesis.
+- **Crux isolation, blinded evaluators & EMS safe-lead stopping (`mechanisms/{crux,stopping}.py`)**: evaluators are blinded to peer votes; Round 2+ routes targeted retrieval and focused crux prompts only to pivotal/disputed items; EMS safe-lead judging skips redundant calls; `BestRoundSelector` detects overthinking collapse and returns the highest-objective round.
+- **Select-Then-Patch synthesis (`mechanisms/selector_synth.py`)**: both-order cross-family Bradley-Terry selection (position-bias flips → tie), enforced `candidate_cap`, deterministic pairing order, grounded claim grafting, and `smooth` transitions.
+- **Evidence-grounded `CascadeGuard` & Subtask-level G-Memory (`gmemory/skills.py`)**: verified `EvidenceStore` claims replace echo-chamber corroboration as Green anchors, real `parent_claim_ids` activate genealogy taint propagation, contrastive entities no longer trigger false-Red blocks, and Tier 3 adds utility-scored (`specificity × abstractness`), poison-screened, transfer-gated subtask skills.
+- **Grounded baseline arm (`bench/arms.py::B1G`)**: enables fair equal-tools comparison (`B1+search` vs `S+search`).
 
-What has **not** changed: there is still no live n≥20 bench run, and the four mythos-bench rows date from 2026-05-10 on a code path the refactor replaced. See [Honest limitations](#honest-limitations).
+What has **not** changed: no live n≥20 grounded cross-arm pilot has been executed yet on v0.5.0. All mechanisms are verified offline against fake harnesses and adversarial fault-injection fixtures. See [Honest limitations](#honest-limitations).
 
 ---
 
@@ -201,7 +207,7 @@ python -m bench.mast_regression --write
 python scripts/migrate_memory_db.py --check
 ```
 
-CLI flags: `--mode consensus|mythos`, `--backend <provider id>`, `--model <model|tier>`, `--list-models`, `--max-rounds`, `--no-redis`, `--no-llm-plan`, `--quality-profile`, `--sandbox`, `--no-selector`, `--no-judge-ensemble`, `--no-cascade-guard`, `--dry-run`, `--verbose`; Mythos only: `--max-replans`, `--cost-ceiling`.
+CLI flags: `--mode consensus|mythos`, `--backend <provider id>`, `--model <model|tier>`, `--list-models`, `--max-rounds`, `--no-redis`, `--no-llm-plan`, `--quality-profile`, `--sandbox`, `--no-selector`, `--no-judge-ensemble`, `--no-cascade-guard`, `--no-grounding`, `--no-crux-routing`, `--no-post-audit`, `--dry-run`, `--verbose`; Mythos only: `--max-replans`, `--cost-ceiling`.
 
 ---
 

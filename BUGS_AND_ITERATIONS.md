@@ -1,5 +1,19 @@
 # Bugs & Iterations
 
+## 2026-12-10: ITER-V05 — Full architectural audit + v0.5 "Grounded SOTA" upgrade (WP0–WP5)
+
+**Problem:** Auditing `origin/main` (`c1c0bec`, v0.2.0 — mechanisms unwired) and `origin/next/v0.4` (`6702103`, Nov 13 2026 — 926 passed, 1 failed) surfaced 10 live code defects plus 6 architectural gaps separating the harness from late-2026 deep-research SOTA: tool-less parametric research fabricating citations, an unverified synthesis step (Hirsch et al. EMNLP 2026: 84.7% of final-report errors), an 8,000-char context chokepoint truncating researchers to ~170 words each, peer-contaminated evaluators, echo-chamber `CascadeGuard` corroboration + dead `parent_claim_ids` + false-Red contrastive blocks, inert `N=3` KS stopping, uncapped single-order `SelectorSynth` concatenation, and whole-task G-Memory insights.
+
+**Fix (branch `feat/sota-v0.5` cut from `next/v0.4`):**
+- **WP0:** Fixed `_blitz_swarm_version()` (`pyproject.toml` before site-packages), decoupled `[swarm].context_budget_chars = 48000`, raised planner timeout to `[swarm].planner_timeout_seconds = 180` + `RoleRouter` + `shared_outline` + `include_quality_judge`, bumped Claude native `--json-schema` minimum `max_turns` to 2, wired Mythos `RoleRouter` + `max_turns` + real token telemetry + POSIX `rlimit` test execution guard.
+- **WP1:** Added stdlib-only `grounding/` (`EvidenceStore`, SSRF-hardened zero-key `arxiv`/`openalex`/`crossref`/`wikipedia`/`url_fetch` providers, `GroundingEngine` with cache, two-phase `plan_and_retrieve`, deterministic Grounding Gate).
+- **WP2:** Added `mechanisms/crux.py` (crux isolation, pivotal-vote routing, tri-state verdict, exact Clopper-Pearson bound) and `mechanisms/stopping.py` (`EMSJudgePanel` safe-lead, `CITETracker`, `BestRoundSelector`); upgraded `CascadeGuard` (evidence-seeded Green root of trust, contrastive subject check, real `parent_claim_ids` propagation, `verify_yellow`, `RoleRouter` + telemetry).
+- **WP3:** Upgraded `SelectorSynth` (`both_orders`, enforced `candidate_cap`, SHA-256 deterministic order, Select-Then-Patch grounded claim grafting, `smooth_fn`), wired all v0.5 mechanisms + blinded evaluators + `grounding/post_audit.py` (Post-Synthesis Faithfulness Gate + Minority-Claim Survival) into `orchestrator.py`, and updated `prompts/general/*.md` and `blitz.toml`.
+- **WP4:** Added `gmemory/skills.py` (`subtask_skills` table + FTS5, `specificity × abstractness` utility score, prompt-injection/OEP poisoning guard, held-out transfer gate); added GEPA single-slot / 150-word critique cap / `ChangePointStopper`; deprecated `evolve/aflow_search.py`.
+- **WP5:** Added grounded `B1G` baseline arm (`bench/arms.py`), end-to-end adversarial fault-injection tests (`tests/test_fault_injection.py`), WP0–WP4 regression suites, and bumped packaging to `0.5.0`.
+
+**RSI:** `baseline next/v0.4 (926 passed, 1 failed; 0 external grounding, 8k-char truncation, 0% post-synthesis audit, dead guard lineage) -> top losses: parametric-only citations, 8k-char context truncation, unverified synthesis, flat sycophantic deliberation -> fixed across WP0–WP5 with deterministic fault-injection gates and zero external dependencies`.
+
 ## 2026-11-13: ITER-P1e — five fairness defects closed after the swarm/B1 rerun (thinking off and on)
 
 Joona, 2026-11-13: "Yes, fix them". Evidence is the lead session's rerun on the Forge

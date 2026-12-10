@@ -392,8 +392,14 @@ class ClaudeCLIBackend:
                 "claude CLI build lacks --tools; cannot guarantee a no-tools call "
                 "(upgrade claude, or set allow_degrade = [\"no_tools\"] on the provider)",
             )
-        if call.max_turns is not None and claude_supports_flag("--max-turns"):
-            cmd.extend(["--max-turns", str(call.max_turns)])
+        effective_max_turns = call.max_turns
+        if effective_max_turns is not None and call.schema is not None and effective_max_turns < 2:
+            # Native `--json-schema` consumes one turn for the structured-output
+            # tool call itself (BUG-MYTHOS-001); keep a minimum of 2 turns while
+            # `--tools ""` still enforces zero external tool execution.
+            effective_max_turns = 2
+        if effective_max_turns is not None and claude_supports_flag("--max-turns"):
+            cmd.extend(["--max-turns", str(effective_max_turns)])
         if call.system_prompt:
             cmd.extend(["--system-prompt", call.system_prompt])
         if call.schema:

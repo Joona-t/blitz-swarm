@@ -51,10 +51,12 @@ class SwarmConfig:
     timeout_seconds: int = 180
     synthesizer_timeout_seconds: int = 0      # 0 = 2 x timeout_seconds
     judge_timeout_seconds: int = 0            # 0 = built-in caps (swarm judges 90 s, bench judge 300 s)
+    planner_timeout_seconds: int = 180        # deep-tier planner timeout (was hardcoded 30s)
+    context_budget_chars: int = 48000         # decoupled from [memory].max_context_tokens (was 8000)
     max_agents: int = 12
     domain: str = "general"           # which prompts/<domain>/ preset to load
     persona_critics: bool = False     # MAR-style persona-typed critics (Phase 1 opt-in)
-    quality_profile: str = "max"      # max / balanced / cheap
+    quality_profile: str = "balanced" # max / balanced / cheap
 
 
 @dataclass
@@ -157,6 +159,35 @@ class SelectorConfig:
     enabled: bool = False
     granularity: str = "section"
     n_judges: int = 3
+    both_orders: bool = False
+    candidate_cap: int = 5
+    patch_unique_grounded: bool = True
+
+
+@dataclass
+class GroundingConfig:
+    """`[grounding]`: read-only zero-key search/fetch + EvidenceStore (v0.5 WP1)."""
+
+    enabled: bool = True
+    providers: list[str] = field(default_factory=lambda: ["arxiv", "openalex", "crossref", "wikipedia"])
+    max_queries_per_agent: int = 3
+    max_results_per_query: int = 3
+    offline: bool = False
+    llm_query_planning: bool = True
+    check_external_citations: bool = True
+    cache_path: str = "bench/cache/grounding.json"
+
+
+@dataclass
+class DeliberationConfig:
+    """`[deliberation]`: SOTA v0.5 deliberation, stopping & faithfulness gates."""
+
+    blind_evaluators: bool = True          # evaluators never see peer evaluator votes
+    crux_routing: bool = True              # targeted crux resolution on Round 2+
+    max_cruxes_per_round: int = 3
+    ems_stopping: bool = True              # EMS safe-lead judge stopping
+    best_round_return: bool = True         # synthesize from highest-objective round
+    post_synthesis_audit: bool = True      # post-synthesis citation & minority survival gate
 
 
 @dataclass
@@ -200,6 +231,8 @@ class BlitzConfig:
     guard: GuardConfig = field(default_factory=GuardConfig)
     judge_ensemble: JudgeEnsembleConfig = field(default_factory=JudgeEnsembleConfig)
     selector: SelectorConfig = field(default_factory=SelectorConfig)
+    grounding: GroundingConfig = field(default_factory=GroundingConfig)
+    deliberation: DeliberationConfig = field(default_factory=DeliberationConfig)
     redis: RedisConfig = field(default_factory=RedisConfig)
     storage: StorageConfig = field(default_factory=StorageConfig)
     eviction: EvictionConfig = field(default_factory=EvictionConfig)
@@ -212,6 +245,7 @@ class BlitzConfig:
 
 _SIMPLE_SECTIONS = (
     "swarm", "memory", "guard", "judge_ensemble", "selector",
+    "grounding", "deliberation",
     "redis", "storage", "eviction", "evolve",
 )
 _KNOWN_SECTIONS = _SIMPLE_SECTIONS + ("models", "backend")

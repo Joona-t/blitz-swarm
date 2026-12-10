@@ -35,7 +35,7 @@ def test_researchers_see_critique_even_when_findings_are_long():
 
 
 def test_section_never_silently_empty_but_budget_holds():
-    outs = _outs(n_rounds=1, n_res=1, findings_len=50_000)
+    outs = _outs(n_rounds=1, n_res=1, findings_len=orchestrator.MAX_CONTEXT_CHARS + 2000)
     ctx = orchestrator.build_context(outs, for_role="synthesizer")
     assert "truncated" in ctx
     assert "CRITIC1" in ctx and "JUDGE1" in ctx
@@ -43,6 +43,13 @@ def test_section_never_silently_empty_but_budget_holds():
 
 
 def test_spare_budget_flows_to_researchers_when_no_feedback_yet():
-    outs = [{"role": "researcher", "agent_id": "r0", "_round": 1, "findings": "y" * 9000, "key_points": [], "confidence": 0.5}]
+    outs = [{
+        "role": "researcher",
+        "agent_id": "r0",
+        "_round": 1,
+        "findings": "y" * (orchestrator.MAX_CONTEXT_CHARS + 2000),
+        "key_points": [],
+        "confidence": 0.5,
+    }]
     ctx = orchestrator.build_context(outs, for_role="critic")
     assert ctx.count("y") >= int(orchestrator.MAX_CONTEXT_CHARS * 0.9)

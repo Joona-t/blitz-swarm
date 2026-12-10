@@ -36,7 +36,22 @@ from consensus import (
     should_override_holdout,
 )
 from context import fence_agent_output
+from grounding import (
+    EvidenceStore,
+    GroundingEngine,
+    audit_synthesis,
+    format_post_audit_appendix,
+    plan_and_retrieve,
+    verify_agent_output_grounding,
+)
 from mechanisms.cascade_guard import CascadeGuard
+from mechanisms.crux import (
+    extract_cruxes,
+    format_crux_section,
+    format_crux_task,
+    select_pivotal_cruxes,
+    tri_state_decision,
+)
 from mechanisms.judge_ensemble import JudgeConfig, JudgeEnsemble, JudgeVote
 from mechanisms.selector_synth import (
     PairwiseVerdict,
@@ -44,6 +59,7 @@ from mechanisms.selector_synth import (
     SelectorSynth,
     Span,
 )
+from mechanisms.stopping import BestRoundSelector, EMSJudgePanel
 from metrics import METRICS_PATH, MetricsCollector
 
 # ---------------------------------------------------------------------------
@@ -79,7 +95,10 @@ OUTPUT_DIR = Path(_config.storage.output_dir) if not Path(_config.storage.output
 if not OUTPUT_DIR.is_absolute():
     OUTPUT_DIR = Path(__file__).parent / _config.storage.output_dir
 MAX_CONTEXT_TOKENS = _config.memory.max_context_tokens
-MAX_CONTEXT_CHARS = MAX_CONTEXT_TOKENS * 4
+# Decoupled from [memory].max_context_tokens (v0.5 WP0): inter-agent blackboard
+# context gets a full budget (~12k tokens) so researchers aren't truncated to
+# ~170 words before critics, fact-checkers, or the synthesizer see them.
+MAX_CONTEXT_CHARS = int(getattr(_config.swarm, "context_budget_chars", 0) or (MAX_CONTEXT_TOKENS * 4))
 
 # Consensus-mode agents answer from knowledge: no tools, one turn. These are
 # the explicit per-call fields the adapters forward (core-loop-04).
@@ -410,6 +429,16 @@ def _build_user_prompt(agent: BlitzAgent, context: str, task: str) -> str:
 
     sections.append(f"## Your Assigned Subtopic\n{agent.subtopic}")
 
+    if agent.role == "researcher" and getattr(agent, "shared_outline", ()):
+        outline_lines = "\n".join(
+            f"{idx + 1}. {sec}" for idx, sec in enumerate(agent.shared_outline)
+        )
+        sections.append(
+            "## Shared Team Outline (full scope visibility)\n"
+            "Coordinate against this full outline so your assigned focus complements "
+            f"other sections without contradictions:\n{outline_lines}"
+        )
+
     if context:
         sections.append(f"## Shared Context (current blackboard state)\n{context}")
 
@@ -648,7 +677,13 @@ def _render_section(title: str, outputs: list[dict], budget: int, *, with_header
     return [f"### {title}", *rendered]
 
 
-def build_context(outputs: list[dict], for_role: str = "") -> str:
+def build_context(
+    outputs: list[dict],
+    for_role: str = "",
+    *,
+    max_chars: int | None = None,
+    blind_evaluators: bool = False,
+) -> str:
     """Build a role-filtered context string from agent outputs.
 
     `outputs` is the round snapshot read back from the blackboard
@@ -656,18 +691,24 @@ def build_context(outputs: list[dict], for_role: str = "") -> str:
     separate in-memory list (core-loop-02). Every injected output is
     wrapped in the untrusted-data fence (context.fence_agent_output).
 
-    - Researchers see: prior researcher findings + critic feedback
-    - Critics/Fact-checkers/Judges see: all researcher findings + prior critic feedback
+    - Researchers see: prior researcher findings + critic/fact-checker feedback
+    - Critics/Fact-checkers/Judges see: all researcher findings (+ prior feedback
+      only when `blind_evaluators=False`; blinded mode prevents peer conformity)
     - Synthesizer sees: everything
 
-    Each section has its own share of MAX_CONTEXT_CHARS (CONTEXT_BUDGET),
+    Each section has its own share of `max_chars` (CONTEXT_BUDGET),
     newest round first; no section is dropped by a later one overflowing.
     """
+    budget_total = int(max_chars or MAX_CONTEXT_CHARS)
     by_role: dict[str, list[dict]] = {}
     for o in outputs:
         by_role.setdefault(o.get("role", "unknown"), []).append(o)
 
-    sees_feedback = for_role in ("critic", "fact_checker", "quality_judge", "synthesizer", "researcher")
+    is_evaluator = for_role in ("critic", "fact_checker", "quality_judge")
+    sees_feedback = (
+        for_role in ("synthesizer", "researcher")
+        or (is_evaluator and not blind_evaluators)
+    )
     plan = [("Researcher Findings", "researcher", True, True)]
     plan.append(("Critic Feedback", "critic", False, sees_feedback))
     plan.append(("Fact-Checker Verification", "fact_checker", False, sees_feedback))
@@ -681,12 +722,12 @@ def build_context(outputs: list[dict], for_role: str = "") -> str:
         if not show or not by_role.get(key):
             continue
         share = CONTEXT_BUDGET[key] + (spare if key == "researcher" else 0.0)
-        sections.extend(_render_section(title, by_role[key], int(MAX_CONTEXT_CHARS * share), with_header=with_header))
+        sections.extend(_render_section(title, by_role[key], int(budget_total * share), with_header=with_header))
         sections.append("")
 
     context = "\n".join(sections)
-    if len(context) > MAX_CONTEXT_CHARS * 1.1:   # fences/headers only; sections already budgeted
-        context = context[:MAX_CONTEXT_CHARS] + "\n\n[Context truncated to fit token limit]"
+    if len(context) > budget_total * 1.1:   # fences/headers only; sections already budgeted
+        context = context[:budget_total] + "\n\n[Context truncated to fit token limit]"
     return context
 
 
@@ -699,6 +740,9 @@ def format_final_output(
     topic: str,
     all_round_outputs: list[list[dict]],
     synthesizer_output: dict | None,
+    *,
+    post_audit_appendix: str = "",
+    crux_section: str = "",
 ) -> str:
     """Format the final research document from all swarm outputs."""
     lines = [
@@ -727,6 +771,14 @@ def format_final_output(
                 lines.append(f"### {o.get('agent_id', 'Researcher')}")
                 lines.append(o.get("findings", ""))
                 lines.append("")
+
+    if post_audit_appendix:
+        lines.append(post_audit_appendix)
+        lines.append("")
+
+    if crux_section:
+        lines.append(crux_section)
+        lines.append("")
 
     # Only unresolved votes: each agent's LAST vote across rounds (core-loop-08).
     dissent = extract_dissent(final_votes(all_round_outputs))
@@ -934,13 +986,16 @@ def _make_judge_fn(
         model = model_alias or judge.model
         prompt = (
             f"You are {judge_id}, an independent quality judge.\n\n"
-            f"Evaluate this candidate research output for the task.\n"
+            f"Step 1 (pre-commitment): In `rationale`, first state 3–5 concrete facts or "
+            f"mechanisms you expect a correct answer to contain.\n"
+            f"Step 2: Evaluate this candidate research output strictly against those "
+            f"expectations and any Verified Evidence Store. Do not reward length; penalize "
+            f"fabricated or unsupported citations.\n"
             f"Rubric dimensions: {', '.join(rubric_dims)}.\n"
             f"Score each dimension and provide an aggregate_score from 0 to 10.\n\n"
             f"Prior debate history:\n{history or '[none]'}\n\n"
             f"Candidate:\n{candidate}\n\n"
-            "Return JSON with aggregate_score, rationale, and optional "
-            "rubric_scores object."
+            "Return JSON with aggregate_score, rationale, and rubric_scores object."
         )
         result = backend.call(AgentCall(
             role="judge_ensemble",
@@ -1023,20 +1078,21 @@ async def _run_judge_ensemble(
     scratch_dir: Path | None = None,
     ensemble: JudgeEnsemble | None = None,
     judge_fn=None,
+    use_ems: bool = False,
+    evidence_context: str = "",
 ) -> tuple[dict, JudgeEnsemble]:
     """One judge-ensemble scoring of THIS swarm round.
 
-    The ensemble persists across swarm rounds (pass the one returned by the
-    previous call), so its KS statistic compares round k's votes with round
-    k-1's votes on NEW text. Before 2026-11-04 a fresh ensemble was built
-    every swarm round and looped `while not is_stable()` on the SAME
-    candidate: 6-15 judge calls per round measuring judge self-consistency,
-    not convergence (AUDIT 2026-10-27, PR #2 defect 1). Now: exactly
-    n_judges calls per swarm round. The N calls fan out via
-    `asyncio.to_thread` + `gather` (JudgeEnsemble.round_async).
+    When `use_ems=True`, uses `EMSJudgePanel` safe-lead stopping so judges
+    whose maximum possible swing cannot flip the threshold verdict are skipped
+    (Liu 2604.02863). Otherwise fans out all N judge calls concurrently via
+    `JudgeEnsemble.round_async`.
     """
-    candidate = build_context(candidate_outputs, for_role="quality_judge")
-    history = build_context(history_outputs, for_role="quality_judge")
+    ctx_budget = int(getattr(cfg.swarm, "context_budget_chars", 0) or MAX_CONTEXT_CHARS)
+    candidate = build_context(candidate_outputs, for_role="quality_judge", max_chars=ctx_budget)
+    if evidence_context:
+        candidate = evidence_context + "\n\n" + candidate
+    history = build_context(history_outputs, for_role="quality_judge", max_chars=ctx_budget)
     if ensemble is None:
         model = resolve_model("judge", backend_id, cfg).model
         judge_cfg = JudgeConfig(
@@ -1058,9 +1114,26 @@ async def _run_judge_ensemble(
             ),
         )
 
-    state = await ensemble.round_async(candidate, history)
-    # The round's own mean is the score. `final_score()` is only defined
-    # once the ensemble reports stability across swarm rounds.
+    ems_meta: dict = {}
+    if use_ems and ensemble.cfg.n_judges >= 2:
+        round_n = len(ensemble.history) + 1
+        # Descending reliability weights give EMS early stopping leverage when
+        # the top judge(s) establish a mathematically safe margin.
+        weights = tuple(max(1.0, float(ensemble.cfg.n_judges - i)) for i in range(ensemble.cfg.n_judges))
+        ems_panel = EMSJudgePanel(threshold=7.0, weights=weights, min_judges=1)
+        ems_res = await asyncio.to_thread(
+            ems_panel.evaluate,
+            lambda idx: ensemble._vote_one(idx, candidate, history, round_n),
+        )
+        state = ensemble._record_round(ems_res.votes, round_n)
+        ems_meta = {
+            "_ems_safe_lead_stopped": ems_res.safe_lead_stopped,
+            "_ems_judges_called": ems_res.judges_called,
+            "_ems_judges_saved": ems_res.judges_saved,
+        }
+    else:
+        state = await ensemble.round_async(candidate, history)
+
     score = state.mean_score or 0.0
     tally = getattr(ensemble.judge_fn, "tally", None)
     telemetry: dict = {}
@@ -1070,7 +1143,8 @@ async def _run_judge_ensemble(
         ensemble._tally_seen = now
     breakdown = ensemble.aggregate_breakdown()
     halt_reason = state.halt_reason if state is not None else "not_started"
-    notes = f"Judge ensemble score {score:.1f}/10; halt_reason={halt_reason}"
+    tri_verdict = tri_state_decision(score, max(0.0, min(1.0, score / 10.0)))
+    notes = f"Judge ensemble score {score:.1f}/10; verdict={tri_verdict}; halt_reason={halt_reason}"
     return {
         "agent_id": "judge_ensemble",
         "role": "quality_judge",
@@ -1092,6 +1166,8 @@ async def _run_judge_ensemble(
         "clarity_score": breakdown.get("clarity", 0.0),
         "depth_score": breakdown.get("depth", 0.0),
         **telemetry,
+        **ems_meta,
+        "_tri_state": tri_verdict,
         "_judge_ensemble": True,
         "_judge_state_log": [
             {
@@ -1193,6 +1269,9 @@ async def _run_selector_synthesis(
         granularity=cfg.selector.granularity,
         n_judges=cfg.selector.n_judges,
         judge_models=tuple(judge_model for _ in range(cfg.selector.n_judges)),
+        both_orders=bool(getattr(cfg.selector, "both_orders", False)),
+        candidate_cap=int(getattr(cfg.selector, "candidate_cap", 5) or 5),
+        patch_unique_grounded=bool(getattr(cfg.selector, "patch_unique_grounded", True)),
     )
     selector = SelectorSynth(
         selector_cfg,
@@ -1321,26 +1400,24 @@ async def run_swarm(
     use_selector: FeatureOverride = None,
     use_judge_ensemble: FeatureOverride = None,
     use_cascade_guard: FeatureOverride = None,
+    use_grounding: FeatureOverride = None,
+    use_crux_routing: FeatureOverride = None,
+    use_post_audit: FeatureOverride = None,
     use_llm_plan: bool = True,
+    grounding_fetch=None,
+    citation_fetch=None,
 ) -> Path:
-    """Run the Blitz-Swarm pipeline on a topic.
+    """Run the Blitz-Swarm v0.5 pipeline on a topic.
 
-    Full lifecycle: SPAWN -> BLAST -> WRITE -> CHECK -> ITERATE -> FINALIZE
-
-    Round 1 is staged — researchers, then evaluators, then the judge
-    ensemble — because evaluators need findings to evaluate (a real data
-    dependency). Round 2+ blasts every agent at once with the blackboard
-    snapshot. The blackboard (Redis or in-memory, same interface) is the
-    only round store: outputs are written there and read back before any
-    context is built. Consensus = evaluator unanimity, with the holdout
-    override after round 3; the judge-ensemble KS-stop is a secondary halt
-    only when `[judge_ensemble] halt = true`. The synthesizer runs once
-    after consensus, halt, or max rounds.
+    Full lifecycle:
+      SPAWN -> GROUND (read-only EvidenceStore) -> STAGED R1 -> CRUX-ROUTED R2+
+      -> EMS/BEST-ROUND STOP -> SELECT-THEN-PATCH SYNTHESIS -> POST-SYNTHESIS AUDIT -> PERSIST
     """
     run_id = datetime.now().strftime("%Y%m%d_%H%M%S")
     runtime_cfg = load_config()
     scratch_dir = scratch_cwd(run_id)
     profile = quality_profile or runtime_cfg.swarm.quality_profile
+    context_budget = int(getattr(runtime_cfg.swarm, "context_budget_chars", 0) or MAX_CONTEXT_CHARS)
     _, selected_backend, provider, resolved_sandbox = _backend_settings(
         cfg=runtime_cfg,
         backend_id=backend_id,
@@ -1369,14 +1446,53 @@ async def run_swarm(
         override=use_selector,
         name="selector",
     )
+    grounding_enabled = _feature_enabled(
+        profile=profile,
+        configured=runtime_cfg.grounding.enabled,
+        override=use_grounding,
+        name="grounding",
+    )
+    crux_routing_enabled = _feature_enabled(
+        profile=profile,
+        configured=runtime_cfg.deliberation.crux_routing,
+        override=use_crux_routing,
+        name="crux_routing",
+    )
+    post_audit_enabled = _feature_enabled(
+        profile=profile,
+        configured=runtime_cfg.deliberation.post_synthesis_audit,
+        override=use_post_audit,
+        name="post_synthesis_audit",
+    )
+    blind_evaluators = bool(runtime_cfg.deliberation.blind_evaluators)
+    ems_stopping = bool(runtime_cfg.deliberation.ems_stopping)
+    best_round_return = bool(runtime_cfg.deliberation.best_round_return)
+    max_cruxes_per_round = max(1, int(runtime_cfg.deliberation.max_cruxes_per_round))
+
+    evidence_store = EvidenceStore()
+    grounding_engine: GroundingEngine | None = None
+    if grounding_enabled:
+        cache_p = runtime_cfg.grounding.cache_path
+        resolved_cache = (
+            (Path(__file__).parent / cache_p) if cache_p and not Path(cache_p).is_absolute()
+            else (Path(cache_p) if cache_p else None)
+        )
+        grounding_engine = GroundingEngine(
+            providers=tuple(runtime_cfg.grounding.providers),
+            fetch=grounding_fetch,
+            cache_path=resolved_cache,
+            offline=bool(runtime_cfg.grounding.offline),
+            max_results_per_query=int(runtime_cfg.grounding.max_results_per_query),
+        )
+
     guard = None
     if guard_enabled:
-        # LLM hooks (claim decomposition / adjudication) run on the `guard`
-        # role tier when enabled; the model is injected here, never defaulted
-        # inside mechanisms/cascade_guard.py.
-        # `[guard] mode = "max"` -> real LLM hooks; other modes -> the
-        # heuristic screen, announced as such (mechanisms-02).
         guard = CascadeGuard.from_config(runtime_cfg, selected_backend)
+        if grounding_enabled:
+            # Grounding supplies verified external Green anchors; disable
+            # echo-chamber 2-agent corroboration so shared hallucinations cannot
+            # self-promote.
+            guard.cfg.corroboration_enabled = False
 
     print(f"\n{'='*60}")
     print(f"BLITZ-SWARM — {topic}")
@@ -1387,18 +1503,24 @@ async def run_swarm(
     )
     print(
         "Mechanisms: "
+        f"grounding={'on' if grounding_enabled else 'off'}, "
         f"cascade_guard={'on' if guard_enabled else 'off'}, "
         f"judge_ensemble={'on' if judge_ensemble_enabled else 'off'}"
+        f"{' (ems)' if judge_ensemble_enabled and ems_stopping else ''}"
         f"{' (halt)' if judge_ensemble_enabled and runtime_cfg.judge_ensemble.halt else ''}, "
-        f"selector={'on' if selector_enabled else 'off'}"
+        f"selector={'on' if selector_enabled else 'off'}, "
+        f"crux_routing={'on' if crux_routing_enabled else 'off'}, "
+        f"post_audit={'on' if post_audit_enabled else 'off'}"
     )
     print(STAGING_BANNER)
-    print(f"Scratch cwd: {scratch_dir} | tools: none | max_turns: {CONSENSUS_MAX_TURNS}")
+    print(f"Scratch cwd: {scratch_dir} | tools: none | max_turns: {CONSENSUS_MAX_TURNS} | context_budget: {context_budget} chars")
     print()
 
     # --- METRICS: Initialize ---
     mc = MetricsCollector(cfg=runtime_cfg, backend_id=selected_backend)
     judge_ensemble_obj: JudgeEnsemble | None = None   # persists across swarm rounds
+    best_selector = BestRoundSelector(min_rounds=2)
+    active_cruxes = []
     mc.start_run(run_id, topic)
 
     # --- SPAWN ---
@@ -1410,6 +1532,7 @@ async def run_swarm(
         backend_id=selected_backend,
         sandbox=resolved_sandbox,
         max_agents=runtime_cfg.swarm.max_agents,
+        include_quality_judge=not judge_ensemble_enabled,
     )
     researchers = [a for a in agents if a.role == "researcher"]
     if judge_ensemble_enabled:
@@ -1468,9 +1591,40 @@ async def run_swarm(
         task_prompt = f"Research and analyze: {topic}"
 
         if round_n == 1:
+            # --- GROUNDING Phase 0: read-only retrieval into EvidenceStore ---
+            evidence_context = ""
+            if grounding_enabled and grounding_engine is not None:
+                print(f"  Phase 0 (Grounding): retrieving sources across {list(grounding_engine.providers)}...")
+                g_start = time.monotonic()
+                guard_resolved = resolve_model("guard", selected_backend, runtime_cfg)
+                g_coros = [
+                    asyncio.to_thread(
+                        plan_and_retrieve,
+                        topic,
+                        r.subtopic,
+                        store=evidence_store,
+                        engine=grounding_engine,
+                        backend=backend,
+                        resolved_model=guard_resolved,
+                        provider_cfg=provider,
+                        scratch_dir=scratch_dir,
+                        sandbox=resolved_sandbox,
+                        max_queries=int(runtime_cfg.grounding.max_queries_per_agent),
+                        use_llm_queries=bool(runtime_cfg.grounding.llm_query_planning),
+                    )
+                    for r in researchers
+                ]
+                await asyncio.gather(*g_coros)
+                evidence_context = evidence_store.format_context()
+                print(
+                    f"  Grounding done [{time.monotonic() - g_start:.1f}s]: "
+                    f"{len(evidence_store)} verified source(s) in EvidenceStore"
+                )
+
             # Staged: researchers -> evaluators -> judges (data dependency).
-            # Round-1 researchers get the fenced memory block, if any.
-            initial_context = memory_context if memory_context else ""
+            # Round-1 researchers get the fenced memory block + Verified Evidence Store.
+            initial_parts = [p for p in (memory_context, evidence_context) if p]
+            initial_context = "\n\n".join(initial_parts)
             print(f"  Phase A: {len(researchers)} researchers...")
             start = time.monotonic()
             r_outputs = await blast_agents(
@@ -1483,18 +1637,36 @@ async def run_swarm(
                 cfg=runtime_cfg,
                 scratch_dir=scratch_dir,
             )
+            if grounding_enabled:
+                for ro in r_outputs:
+                    if not ro.get("_error"):
+                        g_info = verify_agent_output_grounding(
+                            ro,
+                            evidence_store,
+                            check_external_citations=bool(runtime_cfg.grounding.check_external_citations),
+                            fetch=citation_fetch,
+                            offline=bool(runtime_cfg.grounding.offline) if citation_fetch is None else False,
+                        )
+                        if guard is not None and g_info.get("verified_claims"):
+                            guard.seed_verified_claims(g_info["verified_claims"], round_n=0)
             _write_to_blackboard(bb, round_n, _apply_guard(guard, r_outputs, round_n))
             elapsed = time.monotonic() - start
             print(f"  Researchers done [{elapsed:.1f}s]")
 
-            # Evaluators read the researcher snapshot back from the blackboard.
+            # Evaluators read the researcher snapshot back from the blackboard
+            # (plus EvidenceStore when grounding is active), blinded to peer votes.
             r_context = build_context(
-                _filter_guarded(guard, bb.read_round_outputs(round_n)), for_role="critic",
+                _filter_guarded(guard, bb.read_round_outputs(round_n)),
+                for_role="critic",
+                max_chars=context_budget,
+                blind_evaluators=blind_evaluators,
             )
+            if evidence_context:
+                r_context = evidence_context + "\n\n" + r_context
             eval_task = (
                 f"Evaluate the research findings on: {topic}\n\n"
-                "Review the researcher outputs. Identify gaps, contradictions, "
-                "and quality issues."
+                "Review the researcher outputs independently. Identify decisive cruxes, "
+                "factual contradictions, unverified citations, and coverage gaps."
             )
             print(f"  Phase B: {len(evaluators)} evaluators...")
             start = time.monotonic()
@@ -1514,21 +1686,46 @@ async def run_swarm(
             if judge_ensemble_enabled:
                 print("  Phase C: judge ensemble...")
         else:
+            # Targeted re-retrieval for pivotal cruxes before Round 2+ when grounding + crux routing are active.
+            pivotal = select_pivotal_cruxes(active_cruxes, max_items=max_cruxes_per_round) if crux_routing_enabled else []
+            if grounding_enabled and grounding_engine is not None and pivotal:
+                crux_queries = [
+                    (c.suggested_query, grounding_engine.providers[0])
+                    for c in pivotal if c.suggested_query
+                ]
+                if crux_queries:
+                    added = await asyncio.to_thread(grounding_engine.retrieve, crux_queries, evidence_store)
+                    if added:
+                        print(f"  Crux retrieval: added {len(added)} targeted source(s) for {len(pivotal)} pivotal crux(es)")
+
+            evidence_context = evidence_store.format_context() if (grounding_enabled and len(evidence_store) > 0) else ""
+            prior_claim_ids = guard.claim_ids_for_round(round_n - 1) if guard is not None else []
+
             # Round 2+: single blast, every agent with role-appropriate context
             coros = []
             for agent in blast_agents_list:
-                ctx = build_context(prior_outputs, for_role=agent.role)
+                ctx = build_context(
+                    prior_outputs,
+                    for_role=agent.role,
+                    max_chars=context_budget,
+                    blind_evaluators=blind_evaluators,
+                )
+                if evidence_context:
+                    ctx = evidence_context + "\n\n" + ctx
                 if agent.role == "researcher":
-                    task = (
-                        f"Continue researching: {topic}\n\n"
-                        "Review the shared context — prior findings and critic "
-                        "feedback. Address gaps and improve coverage."
-                    )
+                    if crux_routing_enabled and pivotal:
+                        task = format_crux_task(topic, pivotal)
+                    else:
+                        task = (
+                            f"Continue researching: {topic}\n\n"
+                            "Review the shared context — prior findings and critic "
+                            "feedback. Address gaps and improve coverage."
+                        )
                 else:
                     task = (
                         f"Re-evaluate the research on: {topic}\n\n"
-                        "Review updated findings. Have prior issues been addressed? "
-                        "Vote 'ready' if quality is sufficient, 'needs_work' if not."
+                        "Review updated findings independently. Have prior cruxes and factual "
+                        "issues been resolved? Vote 'ready' if quality is sufficient, 'needs_work' if not."
                     )
                 coros.append(asyncio.to_thread(
                     invoke_agent,
@@ -1544,12 +1741,26 @@ async def run_swarm(
 
             start = time.monotonic()
             blast_outputs = list(await asyncio.gather(*coros))
+            for bo in blast_outputs:
+                if prior_claim_ids and not bo.get("_error"):
+                    bo["parent_claim_ids"] = list(prior_claim_ids)
+                if grounding_enabled and bo.get("role") == "researcher" and not bo.get("_error"):
+                    g_info = verify_agent_output_grounding(
+                        bo,
+                        evidence_store,
+                        check_external_citations=bool(runtime_cfg.grounding.check_external_citations),
+                        fetch=citation_fetch,
+                        offline=bool(runtime_cfg.grounding.offline) if citation_fetch is None else False,
+                    )
+                    if guard is not None and g_info.get("verified_claims"):
+                        guard.seed_verified_claims(g_info["verified_claims"], round_n=round_n - 1)
             _write_to_blackboard(bb, round_n, _apply_guard(guard, blast_outputs, round_n))
             elapsed = time.monotonic() - start
             print(f"  All agents done [{elapsed:.1f}s]")
 
         if judge_ensemble_enabled:
             start = time.monotonic()
+            ev_ctx_j = evidence_store.format_context() if (grounding_enabled and len(evidence_store) > 0) else ""
             judge_output, judge_ensemble_obj = await _run_judge_ensemble(
                 topic=topic,
                 candidate_outputs=_filter_guarded(guard, bb.read_round_outputs(round_n)),
@@ -1561,6 +1772,8 @@ async def run_swarm(
                 sandbox=resolved_sandbox,
                 scratch_dir=scratch_dir,
                 ensemble=judge_ensemble_obj,
+                use_ems=ems_stopping,
+                evidence_context=ev_ctx_j,
             )
             _write_to_blackboard(bb, round_n, _apply_guard(guard, [judge_output], round_n))
             print(f"  Judge ensemble done [{time.monotonic() - start:.1f}s]")
@@ -1591,12 +1804,38 @@ async def run_swarm(
 
         # --- METRICS: Record quality scores from judge ---
         judge_outputs = [o for o in round_outputs if o.get("role") == "quality_judge"]
+        round_quality = 7.0
         for jo in judge_outputs:
             if jo.get("coverage_score") is not None:
                 mc.record_quality_scores(jo)
+                dims = [
+                    float(jo[k]) for k in ("coverage_score", "accuracy_score", "clarity_score", "depth_score")
+                    if isinstance(jo.get(k), (int, float))
+                ]
+                if dims:
+                    round_quality = sum(dims) / len(dims)
+
+        # Track round objective for best-round return & marginal-gain stopping.
+        g_ratios = [
+            float(o["_grounding"]["grounding_ratio"])
+            for o in guarded_round_outputs
+            if o.get("role") == "researcher"
+            and isinstance((o.get("_grounding") or {}).get("grounding_ratio"), (int, float))
+        ]
+        round_grounding = (sum(g_ratios) / len(g_ratios)) if g_ratios else None
+        consensus_ratio = (ready_count / total_voters) if total_voters > 0 else 0.0
+        best_selector.record(
+            round_n,
+            quality_score=round_quality,
+            grounding_ratio=round_grounding,
+            consensus_ratio=consensus_ratio,
+            outputs=guarded_round_outputs,
+        )
+        active_cruxes = extract_cruxes(guarded_round_outputs, topic=topic, max_cruxes=max_cruxes_per_round * 2)
 
         print(f"\n  Consensus: {ready_count}/{total_voters} ready | "
-              f"avg confidence: {avg_conf:.0%}")
+              f"avg confidence: {avg_conf:.0%}"
+              + (f" | cruxes: {len(active_cruxes)}" if active_cruxes else ""))
 
         if consensus_reached:
             print(f"  CONSENSUS REACHED in round {round_n}.\n")
@@ -1618,6 +1857,14 @@ async def run_swarm(
             print(f"  HALT ({halt_reason}): judge scores are stable after round {round_n}; "
                   "stopping without evaluator consensus. Dissent preserved.\n")
             break
+
+        # Marginal-gain / overthinking regression halt (v0.5 WP2)
+        if ems_stopping:
+            should_stop_now, stop_why = best_selector.should_stop()
+            if should_stop_now:
+                halt_reason = stop_why
+                print(f"  HALT ({halt_reason}): stopping early to preserve best round.\n")
+                break
 
         if round_n < max_rounds:
             dissent = extract_dissent(eval_votes)
@@ -1644,12 +1891,28 @@ async def run_swarm(
     mc.start_round("synthesis")
 
     guarded_accumulated = _filter_guarded(guard, bb.read_all_outputs())
-    synth_context = build_context(guarded_accumulated, for_role="synthesizer")
+    # Best-round return (Shrivastava 2606.27009): if an earlier round scored
+    # higher than the last round, prefer that round's outputs for synthesis so
+    # overthinking collapse cannot overwrite better findings.
+    synth_source_outputs = guarded_accumulated
+    if best_round_return:
+        best_snap = best_selector.best()
+        if best_snap is not None and best_snap.round_n < final_round_n and best_snap.outputs:
+            print(
+                f"  Best-round return: selecting round {best_snap.round_n} "
+                f"(objective={best_snap.objective:.3f}) over final round {final_round_n}"
+            )
+            synth_source_outputs = best_snap.outputs
+
+    synth_context = build_context(synth_source_outputs, for_role="synthesizer", max_chars=context_budget)
+    if grounding_enabled and len(evidence_store) > 0:
+        synth_context = evidence_store.format_context() + "\n\n" + synth_context
     synth_task = (
         f"Synthesize all findings on: {topic}\n\n"
         "Integrate all researcher findings, critic feedback, and fact-checker "
         "verification into a single coherent, well-structured technical summary. "
-        "Preserve dissenting views in a dedicated section."
+        "Preserve verified [S#] citations verbatim and preserve dissenting views "
+        "and grounded minority claims in a dedicated section."
     )
 
     if not consensus_reached:
@@ -1661,9 +1924,12 @@ async def run_swarm(
 
     print(f"--- Final: Synthesizer ---")
     start = time.monotonic()
+    researcher_outputs_for_audit = [
+        o for o in guarded_accumulated if o.get("role") == "researcher"
+    ]
     if selector_enabled:
         researcher_outputs = [
-            o for o in guarded_accumulated if o.get("role") == "researcher"
+            o for o in synth_source_outputs if o.get("role") == "researcher"
         ]
         synth_output = await _run_selector_synthesis(
             topic=topic,
@@ -1676,7 +1942,7 @@ async def run_swarm(
             sandbox=resolved_sandbox,
             scratch_dir=scratch_dir,
             feedback_outputs=[
-                o for o in guarded_accumulated
+                o for o in synth_source_outputs
                 if o.get("role") in ("critic", "fact_checker", "quality_judge")
             ],
             warning=(
@@ -1706,6 +1972,30 @@ async def run_swarm(
 
     synth_output = synth_outputs[0] if synth_outputs else None
 
+    # --- POST-SYNTHESIS FAITHFULNESS AUDIT (Hirsch et al., EMNLP 2026 fix) ---
+    post_audit_report = None
+    post_audit_appendix = ""
+    if post_audit_enabled and synth_output and synth_output.get("findings") and not synth_output.get("_error"):
+        post_audit_report = audit_synthesis(
+            synth_output["findings"],
+            evidence_store,
+            researcher_outputs_for_audit,
+            check_external_citations=bool(runtime_cfg.grounding.check_external_citations),
+            fetch=citation_fetch,
+            offline=bool(runtime_cfg.grounding.offline) if citation_fetch is None else False,
+            annotate_fabricated=True,
+        )
+        synth_output["findings"] = post_audit_report.annotated_text
+        synth_output["_post_audit"] = post_audit_report.to_dict()
+        post_audit_appendix = format_post_audit_appendix(post_audit_report, evidence_store)
+        if not post_audit_report.passed or post_audit_report.dropped_minority_claims:
+            print(
+                f"  Post-synthesis audit: passed={post_audit_report.passed} | "
+                f"fabricated_handles={len(post_audit_report.fabricated_source_ids)} | "
+                f"fabricated_external={len(post_audit_report.fabricated_external)} | "
+                f"preserved_minority={len(post_audit_report.dropped_minority_claims)}"
+            )
+
     # --- METRICS: Record consensus result + finalize + save ---
     mc.record_consensus_result(final_round_n, consensus_reached, override_applied)
     mc.finalize()
@@ -1721,7 +2011,14 @@ async def run_swarm(
         print(f"Warning: Memory persistence failed ({e})")
 
     # --- Output ---
-    final_doc = format_final_output(topic, all_round_outputs, synth_output)
+    crux_sec = format_crux_section(active_cruxes) if (crux_routing_enabled and not consensus_reached) else ""
+    final_doc = format_final_output(
+        topic,
+        all_round_outputs,
+        synth_output,
+        post_audit_appendix=post_audit_appendix,
+        crux_section=crux_sec,
+    )
     filepath = save_output(topic, final_doc)
     # bench-01: per-agent round outputs next to the markdown so the bench's
     # MAST detectors (bench/runner._load_round_outputs) run on real runs.
@@ -1730,6 +2027,18 @@ async def run_swarm(
             json.dumps(all_round_outputs, default=str), encoding="utf-8")
     except (OSError, TypeError) as e:
         print(f"Warning: could not write rounds.json ({e})")
+    if grounding_enabled and len(evidence_store) > 0:
+        try:
+            evidence_store.save(filepath.with_suffix(".evidence.json"))
+        except OSError as e:
+            print(f"Warning: could not write evidence.json ({e})")
+    if post_audit_report is not None:
+        try:
+            filepath.with_suffix(".audit.json").write_text(
+                json.dumps(post_audit_report.to_dict(), indent=2, default=str), encoding="utf-8"
+            )
+        except OSError as e:
+            print(f"Warning: could not write audit.json ({e})")
 
     total_agents_invoked = sum(len(rnd) for rnd in all_round_outputs)
     _total_cost = metrics_record.get("total_cost_usd")
@@ -1796,6 +2105,14 @@ def _dry_run(
         print("Role pins: none (judges and critics share the researchers' provider; "
               "set [models] judge_provider = \"<id>\" for a cross-family judge)")
     print(STAGING_BANNER)
+    print(
+        f"v0.5 Grounding: {'on' if cfg.grounding.enabled else 'off'} "
+        f"(providers={','.join(cfg.grounding.providers)}) | "
+        f"Deliberation: blind_eval={cfg.deliberation.blind_evaluators}, "
+        f"crux_routing={cfg.deliberation.crux_routing}, "
+        f"ems_stopping={cfg.deliberation.ems_stopping}, "
+        f"post_audit={cfg.deliberation.post_synthesis_audit}"
+    )
     print()
 
     agents = plan_agents(
@@ -1896,6 +2213,18 @@ def _main():
         help="Disable cascade guard context filtering",
     )
     parser.add_argument(
+        "--no-grounding", action="store_true",
+        help="Disable read-only search/fetch grounding (run purely from model knowledge)",
+    )
+    parser.add_argument(
+        "--no-crux-routing", action="store_true",
+        help="Disable targeted crux routing on Round 2+",
+    )
+    parser.add_argument(
+        "--no-post-audit", action="store_true",
+        help="Disable post-synthesis citation and minority-claim survival audit",
+    )
+    parser.add_argument(
         "--dry-run", action="store_true",
         help="Show the agent plan without executing",
     )
@@ -1956,6 +2285,9 @@ def _main():
             use_selector=False if args.no_selector else None,
             use_judge_ensemble=False if args.no_judge_ensemble else None,
             use_cascade_guard=False if args.no_cascade_guard else None,
+            use_grounding=False if args.no_grounding else None,
+            use_crux_routing=False if args.no_crux_routing else None,
+            use_post_audit=False if args.no_post_audit else None,
             use_llm_plan=not args.no_llm_plan,
         )
     )

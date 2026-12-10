@@ -115,6 +115,8 @@ class BlitzAgent:
     prompt_path: str | None = None
     # SHA-256 of the prompt file content (for cross-version diffing).
     prompt_sha256: str | None = None
+    # Shared team outline so each researcher sees full scope (Liu 2610.27488).
+    shared_outline: tuple[str, ...] = ()
 
 
 # ---------------------------------------------------------------------------
@@ -265,6 +267,11 @@ PLANNING_SCHEMA = json.dumps({
             "items": {"type": "string"},
             "description": "Specific subtopics for each researcher.",
         },
+        "outline": {
+            "type": "array",
+            "items": {"type": "string"},
+            "description": "Shared top-level section headings for the full report so researchers coordinate scope.",
+        },
     },
     "required": ["researcher_count", "critic_count", "needs_fact_checker", "subtopics"],
 })
@@ -300,11 +307,13 @@ HEURISTIC_PLAN = {
 
 
 def _cap_plan(researcher_count: int, critic_count: int, needs_fc: bool,
-              max_agents: int) -> tuple[int, int, bool]:
-    """Enforce `[swarm] max_agents` (core-loop-07). The quality judge and the
-    synthesizer are always spawned (2 slots); researchers shrink first, then
-    critics, then the fact-checker. Floors: 1 researcher, 1 critic."""
-    fixed = 2
+              max_agents: int, *, include_quality_judge: bool = True) -> tuple[int, int, bool]:
+    """Enforce `[swarm] max_agents` (core-loop-07). Fixed slots are the
+    synthesizer plus (when not replaced by judge_ensemble) the quality judge;
+    researchers shrink first, then critics, then the fact-checker.
+    Floors: 1 researcher, 1 critic."""
+    fixed = 2 if include_quality_judge else 1
+    min_total = 2 + fixed
     while True:
         total = researcher_count + critic_count + int(needs_fc) + fixed
         if total <= max_agents:
@@ -316,9 +325,14 @@ def _cap_plan(researcher_count: int, critic_count: int, needs_fc: bool,
         elif needs_fc:
             needs_fc = False
         else:
+            roles_str = (
+                "1 researcher + 1 critic + quality_judge + synthesizer = 4"
+                if include_quality_judge
+                else "1 researcher + 1 critic + synthesizer = 3"
+            )
             raise ValueError(
                 f"[swarm] max_agents = {max_agents} cannot fit the minimum swarm "
-                "(1 researcher + 1 critic + quality_judge + synthesizer = 4)"
+                f"({roles_str})"
             )
 
 
@@ -331,6 +345,7 @@ def plan_agents(
     backend_id: str | None = None,
     sandbox: str | None = None,
     max_agents: int | None = None,
+    include_quality_judge: bool = True,
 ) -> list[BlitzAgent]:
     """Plan which agents to spawn for a given topic.
 
@@ -381,6 +396,7 @@ def plan_agents(
     researcher_count, critic_count, needs_fc = _cap_plan(
         int(plan["researcher_count"]), int(plan["critic_count"]),
         bool(plan["needs_fact_checker"]), int(max_agents),
+        include_quality_judge=include_quality_judge,
     )
     if (researcher_count, critic_count, needs_fc) != (
         plan["researcher_count"], plan["critic_count"], plan["needs_fact_checker"]
@@ -391,10 +407,16 @@ def plan_agents(
         )
 
     subtopics = plan.get("subtopics")
+    raw_outline = [str(s).strip() for s in (plan.get("outline") or []) if str(s).strip()]
     if subtopics and len(subtopics) >= researcher_count:
         subtopics = [f"{topic} — focusing on {st}" for st in subtopics[:researcher_count]]
     else:
         subtopics = _split_subtopics_heuristic(topic, researcher_count)
+    # Give every researcher visibility of the full shared outline so each
+    # knows the entire scope and avoids false-alarm overlap (Liu 2610.27488).
+    shared_outline = tuple(
+        raw_outline or [st.split(" — focusing on ", 1)[-1] for st in subtopics]
+    )
 
     agents: list[BlitzAgent] = []
 
@@ -408,6 +430,7 @@ def plan_agents(
             system_prompt=sys_prompt,
             prompt_path=path,
             prompt_sha256=sha,
+            shared_outline=shared_outline,
         ))
 
     # Critics — with personas if persona_critics enabled and we have files for them
@@ -462,16 +485,17 @@ def plan_agents(
             prompt_sha256=sha,
         ))
 
-    # Quality judge — always exactly 1
-    sys_prompt, path, sha = _resolve_role_prompt(loader, "quality_judge")
-    agents.append(BlitzAgent(
-        id="quality_judge",
-        role="quality_judge",
-        subtopic=topic,
-        system_prompt=sys_prompt,
-        prompt_path=path,
-        prompt_sha256=sha,
-    ))
+    # Quality judge — spawned only when judge_ensemble does not replace it
+    if include_quality_judge:
+        sys_prompt, path, sha = _resolve_role_prompt(loader, "quality_judge")
+        agents.append(BlitzAgent(
+            id="quality_judge",
+            role="quality_judge",
+            subtopic=topic,
+            system_prompt=sys_prompt,
+            prompt_path=path,
+            prompt_sha256=sha,
+        ))
 
     # Synthesizer — always exactly 1
     sys_prompt, path, sha = _resolve_role_prompt(loader, "synthesizer")
@@ -502,14 +526,23 @@ def _llm_plan(
         f"- How broad is this topic? (narrow=2 researchers, broad=4-6)\n"
         f"- Does it involve claims that need fact-checking? (empirical/technical=yes)\n"
         f"- How many critics are needed? (controversial=2, straightforward=1)\n"
-        f"- What specific subtopics should each researcher focus on?"
+        f"- What specific non-overlapping subtopics should each researcher focus on?\n"
+        f"- Provide a concise shared `outline` (3-6 section headings) for the final report."
     )
+
+    timeout_s = 180
+    try:
+        from config import load_config
+        cfg = load_config()
+        timeout_s = int(getattr(cfg.swarm, "planner_timeout_seconds", 0) or 180)
+    except Exception:
+        pass
 
     data = _planning_backend_json(
         prompt,
         "You are a research planning assistant. Return JSON only.",
         json.loads(PLANNING_SCHEMA),
-        timeout_s=30,
+        timeout_s=timeout_s,
         backend_id=backend_id,
         sandbox=sandbox,
     )
@@ -526,23 +559,25 @@ def _planning_backend_json(
     system_prompt: str,
     schema: dict,
     *,
-    timeout_s: int = 30,
+    timeout_s: int = 180,
     backend_id: str | None = None,
     sandbox: str | None = None,
 ) -> dict | None:
-    """Run a small planning call through the configured backend."""
+    """Run a planning call through the configured backend (honouring RoleRouter pins)."""
     try:
-        from backends import AgentCall, make_provider_backend, resolve_model
+        from backends import AgentCall, make_role_router, resolve_model
         from config import load_config
 
         cfg = load_config()
-        # Planning runs on the `planner` role tier (blitz.toml [models]).
+        # Planning runs on the `planner` role tier (blitz.toml [models]), and
+        # honours `[models] planner_provider` pins via RoleRouter.
         resolved = resolve_model("planner", backend_id, cfg)
         provider = cfg.backend.get_provider(resolved.backend_id)
         resolved_sandbox = sandbox or provider.sandbox
-        backend = make_provider_backend(resolved.backend_id, cfg, sandbox=resolved_sandbox)
+        backend = make_role_router(backend_id or cfg.backend.default, cfg, sandbox=resolved_sandbox)
         result = backend.call(AgentCall(
             role="planner",
+            model_role="planner",
             prompt=prompt,
             system_prompt=system_prompt,
             schema=schema,
@@ -552,6 +587,8 @@ def _planning_backend_json(
             approval_policy=provider.approval_policy,
             reasoning_effort=resolved.effort or provider.reasoning_effort or None,
             ephemeral=provider.ephemeral,
+            tools=None,
+            max_turns=2,
         ))
         if result.errored:
             return None
