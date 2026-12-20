@@ -230,4 +230,4 @@ This is an independent research artifact by a solo developer. Not affiliated wit
 
 ## License
 
-MIT. Build on it. Break it. Make it better. The recursion bound at L3 stays — humans audit anything beyond.
+MITNC-1.0. Build on it. Break it. Make it better. The recursion bound at L3 stays — humans audit anything beyond.
