@@ -26,7 +26,7 @@ Blitz-Swarm at `~/Claude x LoveSpark/blitz-swarm/` is **not just a research summ
 |---|---|---|
 | Domain prompt presets | `prompts/<domain>/{role}.md` | A new `prompts/mythos/` preset is a 1-line config flip |
 | Per-role model overrides | `agents.py::ROLE_MODEL_OVERRIDES` | Easy to route synth/judge/critic to Mythos, researchers to Sonnet |
-| Cross-CLI heterogeneity | `heterogeneity/cli_router.py` + `routing_table.toml` | Mythos could even be a different CLI (e.g. via Claude Code's `--model` flag) |
+| Cross-CLI heterogeneity | `heterogeneity/cli_router.py` + `routing_table.toml` | Mythos could even be a different CLI (e.g. via an AI CLI's `--model` flag) |
 | Persona-typed critics | `prompts/general/critic_*.md` + `assign_personas` | MAR mechanism (arXiv 2512.20845) — useful for Mythos's deeper critic role |
 | Selector-synth, judge-ensemble, cascade-guard | `mechanisms/` | Could be Mythos-evaluated for higher-stakes tasks |
 | Evolve loops | `evolve/aflow_search.py`, `gepa_adapter.py`, `meta_loop.py` | Self-improving prompts — high token, Mythos-justified |

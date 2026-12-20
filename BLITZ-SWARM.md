@@ -251,7 +251,7 @@ blitz-swarm/
 - No agent frameworks — vanilla asyncio + subprocess throughout
 - External services: Redis (single instance, `docker run redis`), SQLite (file), LanceDB (embedded, zero config)
 - Single machine target — no distributed infrastructure required
-- Model backend: any CLI-invocable model; reference implementation uses Claude Code CLI
+- Model backend: any CLI-invocable model; reference implementation uses an AI CLI
 - Code style: explicit over clever, constants at file tops, no unnecessary abstractions
 
 ---
