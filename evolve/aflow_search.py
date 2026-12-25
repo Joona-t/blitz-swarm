@@ -1,17 +1,22 @@
-"""AFlow-style architectural search over swarm graphs.
+"""AFlow-style architectural search over swarm graphs (DEPRECATED in v0.5).
+
+DEPRECATED (v0.5 WP4): Compute-matched 2026 evaluations (Jwalapuram et al.,
+arXiv 2606.13003) found AFlow-style auto-generated multi-agent workflow graphs
+underperform CoT self-consistency at up to 10x token cost. Kept gated behind
+`[evolve] enabled = true` for archival/reproducibility only; prefer single-slot
+GEPA prompt optimization (`evolve/gepa_adapter.py`) instead.
 
 Frames swarm-config optimization as MCTS over `SwarmGraph` mutations.
-Anchor: Liu et al. arXiv 2410.10762 (ICLR 2025 oral) "AFlow: Automating
+Anchor: Zhang et al. arXiv 2410.10762 (ICLR 2025 oral) "AFlow: Automating
 Agentic Workflow Generation."
 
-Six operators ship in v0.2:
+Six operators ship (OPERATOR_REGISTRY — the docstring count is asserted
+against it in tests/test_phase3.py):
     AddResearcher, RemoveCritic, AddDebateRound, SwapSynthForSelector,
-    AddJudgeEnsemble, IncreaseRounds, FuseRoles, SwapCLI
+    AddJudgeEnsemble, IncreaseRounds
+FuseRoles and SwapCLI are NOT implemented.
 
-This module implements the LLM-free skeleton: graph IR, operator
-registry, MCTS with UCB1, fingerprint dedup. The mutator (the LLM
-that picks which operator to apply next) is pluggable; default is a
-deterministic round-robin so tests run without LLM cost.
+EXPERIMENTAL, UNWIRED: `aflow_search` refuses unless `[evolve] enabled = true`.
 """
 
 from __future__ import annotations
@@ -20,9 +25,12 @@ import hashlib
 import json
 import math
 import random
+import warnings
 from dataclasses import dataclass, field, replace
 from enum import Enum
-from typing import Callable, Iterable
+from typing import Callable
+
+from evolve import require_enabled
 
 
 class RoleKind(Enum):
@@ -41,7 +49,7 @@ class RoleKind(Enum):
 class Node:
     id: str
     kind: RoleKind
-    cli: str = "claude:sonnet"
+    cli: str = "codex"       # provider id only ([backend.providers]); model comes from role tiers
 
 
 @dataclass(frozen=True)
@@ -267,8 +275,20 @@ def aflow_search(
     max_iters: int = 50,
     seed_score: float | None = None,
     rng_seed: int = 42,
+    blitz_cfg=None,
 ) -> dict:
-    """Run MCTS over swarm graphs. Returns dict with frontier + history."""
+    """Run MCTS over swarm graphs. Returns dict with frontier + history.
+
+    Gated: raises `evolve.EvolveDisabled` unless `[evolve] enabled = true`
+    (`blitz_cfg` defaults to blitz.toml).
+    """
+    require_enabled(blitz_cfg, what="evolve.aflow_search")
+    warnings.warn(
+        "evolve.aflow_search is deprecated in v0.5 (Jwalapuram 2606.13003: "
+        "auto-generated workflow search underperforms CoT-SC at up to 10x cost).",
+        DeprecationWarning,
+        stacklevel=2,
+    )
     rng = random.Random(rng_seed)
     root = MCTSNode(
         graph=seed, parent=None,

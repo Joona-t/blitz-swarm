@@ -1,6 +1,7 @@
 """Blitz-Swarm — Per-run metrics collection and analysis.
 
-Every run produces a structured metrics record appended to metrics.jsonl.
+Every run produces a structured metrics record appended to output/metrics.jsonl
+(gitignored; the tracked 2026-03..06 history is archived under docs/data/).
 Adapted from research-swarm's phase-based metrics for blitz-swarm's
 round-based iterative consensus model.
 
@@ -19,14 +20,25 @@ import time
 from dataclasses import dataclass, field, asdict
 from pathlib import Path
 
-METRICS_PATH = Path(__file__).parent / "metrics.jsonl"
+from backends.models import pricing_for
 
-# Relative cost weights per model tier (normalized to haiku = 1)
-MODEL_COST_WEIGHT = {
-    "haiku": 1.0,
-    "sonnet": 3.0,
-    "opus": 15.0,
-}
+METRICS_PATH = Path(__file__).parent / "output" / "metrics.jsonl"
+
+
+def cost_from_pricing(cfg, backend_id: str | None, model: str | None,
+                      input_tokens: int, output_tokens: int) -> float | None:
+    """USD for a call from `[backend.providers.<id>.pricing."<model>"]`, or
+    None when the provider/model has no pricing entry (reported as n/a, never 0)."""
+    if cfg is None or not backend_id or not model:
+        return None
+    try:
+        provider = cfg.backend.get_provider(backend_id)
+    except KeyError:
+        return None
+    price = pricing_for(provider, model)
+    if price is None:
+        return None
+    return (input_tokens * price["input_per_mtok"] + output_tokens * price["output_per_mtok"]) / 1_000_000
 
 
 @dataclass
@@ -39,9 +51,21 @@ class RoundMetrics:
     agents_timeout: int = 0
     agents_raw: int = 0
     wall_clock_s: float = 0.0
-    cost_usd: float = 0.0
+    cost_usd: float | None = None     # None = no provider reported cost and no pricing configured
+    # WP4: how the round's cost was obtained. "reported" when every costed
+    # call reported USD, "priced" when at least one came from a pricing
+    # table, "unknown" when any call has no cost at all (then cost_usd is a
+    # lower bound and is printed as such).
+    cost_policy: str = "unknown"
+    # WP7: provider ids that served this round's calls (role pins route
+    # judges/critics elsewhere); "role -> provider" is in `providers_by_role`.
+    providers: list[str] = field(default_factory=list)
+    providers_by_role: dict[str, str] = field(default_factory=dict)
     input_tokens: int = 0
     output_tokens: int = 0
+    # finish_reason -> count over the round's agent calls ("length" = cut at
+    # the token limit); calls whose adapter reports none count under "none".
+    finish_reasons: dict[str, int] = field(default_factory=dict)
     ready_votes: int = 0
     total_voters: int = 0
     avg_confidence: float = 0.0
@@ -77,16 +101,25 @@ class RunMetrics:
     # Cost
     total_wall_clock_s: float = 0.0
     total_agent_invocations: int = 0
-    total_cost_usd: float = 0.0
+    total_cost_usd: float | None = None   # None = unknown (n/a), never coerced to 0
+    cost_incomplete: bool = False         # WP4: some call had no cost -> total is a lower bound
     total_input_tokens: int = 0
     total_output_tokens: int = 0
+    # Output tokens of agent calls that ended normally: no error, not cut at
+    # the token limit, and not the judge / selector hooks. The bench matches
+    # the self-revising baseline's budget on this, not on the total.
+    finished_generation_output_tokens: int = 0
     estimated_cost_units: float = 0.0
 
 
 class MetricsCollector:
     """Collects metrics during a blitz-swarm run, then persists to JSONL."""
 
-    def __init__(self):
+    def __init__(self, cfg=None, backend_id: str | None = None):
+        # `cfg` + `backend_id` enable pricing lookups for calls whose
+        # provider envelope carries tokens but no cost.
+        self.cfg = cfg
+        self.backend_id = backend_id
         self.run = RunMetrics()
         self._round_timers: dict[str, float] = {}
         self._agent_timings: list[dict] = []
@@ -113,14 +146,20 @@ class MetricsCollector:
         errors = 0
         timeouts = 0
         raw = 0
-        round_cost = 0.0
+        round_cost: float | None = None
         round_input_tokens = 0
         round_output_tokens = 0
+        policies: set[str] = set()
+        providers: dict[str, str] = {}
+        finish_reasons: dict[str, int] = {}
+        finished_generation = 0
 
         for o in outputs:
+            fr = str(o.get("_finish_reason") or "none")
+            finish_reasons[fr] = finish_reasons.get(fr, 0) + 1
             if o.get("_error"):
                 msg = o.get("_error_msg", "") or o.get("findings", "")
-                if "Timed out" in msg or "TIMEOUT" in msg:
+                if "timed out" in msg.lower() or "timeout" in msg.lower():
                     timeouts += 1
                 else:
                     errors += 1
@@ -128,10 +167,28 @@ class MetricsCollector:
                 raw += 1
             else:
                 ok += 1
-            # Accumulate cost from CLI envelope data
-            round_cost += o.get("_cost_usd", 0)
-            round_input_tokens += o.get("_input_tokens", 0)
-            round_output_tokens += o.get("_output_tokens", 0)
+            # Accumulate cost: provider-reported first, else configured pricing;
+            # unknown stays None (never summed as 0).
+            in_tok = int(o.get("_input_tokens", 0) or 0)
+            out_tok = int(o.get("_output_tokens", 0) or 0)
+            cost = o.get("_cost_usd")
+            policy = "reported" if cost is not None else "unknown"
+            if cost is None:
+                cost = cost_from_pricing(
+                    self.cfg, o.get("_backend_id") or self.backend_id,
+                    o.get("_model"), in_tok, out_tok,
+                )
+                if cost is not None:
+                    policy = "priced"
+            if cost is not None:
+                round_cost = (round_cost or 0.0) + float(cost)
+            policies.add(policy)
+            if o.get("_backend_id"):
+                providers[str(o.get("role") or "?")] = str(o["_backend_id"])
+            round_input_tokens += in_tok
+            round_output_tokens += out_tok
+            if "_hook_calls" not in o and not o.get("_error") and o.get("_finish_reason") != "length":
+                finished_generation += out_tok
 
         rm = RoundMetrics(
             round_name=round_name,
@@ -141,16 +198,25 @@ class MetricsCollector:
             agents_timeout=timeouts,
             agents_raw=raw,
             wall_clock_s=round(wall_clock, 1),
-            cost_usd=round(round_cost, 6),
+            cost_usd=None if round_cost is None else round(round_cost, 6),
+            cost_policy=("unknown" if "unknown" in policies or not policies
+                         else "priced" if "priced" in policies else "reported"),
+            providers=sorted(set(providers.values())),
+            providers_by_role=providers,
             input_tokens=round_input_tokens,
             output_tokens=round_output_tokens,
+            finish_reasons=finish_reasons,
         )
 
         self.run.rounds[round_name] = asdict(rm)
         self.run.total_agent_invocations += len(outputs)
-        self.run.total_cost_usd += round_cost
+        if round_cost is not None:
+            self.run.total_cost_usd = (self.run.total_cost_usd or 0.0) + round_cost
+        if "unknown" in policies:
+            self.run.cost_incomplete = True
         self.run.total_input_tokens += round_input_tokens
         self.run.total_output_tokens += round_output_tokens
+        self.run.finished_generation_output_tokens += finished_generation
 
     def record_consensus_state(self, round_name: str, ready_count: int,
                                 total_voters: int, avg_confidence: float):
@@ -162,14 +228,18 @@ class MetricsCollector:
 
     def record_quality_scores(self, judge_output: dict):
         """Extract numeric quality scores from judge agent output."""
-        self.run.coverage = judge_output.get("coverage_score", 0)
-        self.run.accuracy = judge_output.get("accuracy_score", 0)
-        self.run.clarity = judge_output.get("clarity_score", 0)
-        self.run.depth = judge_output.get("depth_score", 0)
-        scores = [self.run.coverage, self.run.accuracy,
-                  self.run.clarity, self.run.depth]
-        nonzero = [s for s in scores if s > 0]
-        self.run.avg_quality = round(sum(nonzero) / len(nonzero), 1) if nonzero else 0
+        def _r(v):
+            return round(float(v), 2) if isinstance(v, (int, float)) else 0
+        self.run.coverage = _r(judge_output.get("coverage_score", 0))
+        self.run.accuracy = _r(judge_output.get("accuracy_score", 0))
+        self.run.clarity = _r(judge_output.get("clarity_score", 0))
+        self.run.depth = _r(judge_output.get("depth_score", 0))
+        # Average over the dimensions the judge actually reported. A reported
+        # 0 counts as 0; before 2026-11-04 zeros were dropped, which inflated
+        # avg_quality (AUDIT 2026-10-27, metrics).
+        present = [judge_output.get(k) for k in ("coverage_score", "accuracy_score", "clarity_score", "depth_score")
+                   if isinstance(judge_output.get(k), (int, float))]
+        self.run.avg_quality = round(sum(present) / len(present), 1) if present else 0
 
     def record_consensus_result(self, rounds_to_consensus: int,
                                  consensus_reached: bool,
@@ -180,27 +250,30 @@ class MetricsCollector:
 
     def record_agent_timing(self, agent_id: str, model: str,
                             elapsed_s: float, context_chars: int = 0):
-        """Record per-agent timing for cost estimation."""
+        """Record per-agent timing. `estimated_cost_units` is a model-agnostic
+        context-volume proxy (chars sent); real USD comes from the provider
+        envelope or `[backend.providers.<id>.pricing]`."""
         self._agent_timings.append({
             "agent_id": agent_id,
             "model": model,
             "elapsed_s": round(elapsed_s, 1),
             "context_chars": context_chars,
         })
-        weight = MODEL_COST_WEIGHT.get(model, 3.0)
-        self.run.estimated_cost_units += context_chars * weight
+        self.run.estimated_cost_units += context_chars
 
     def finalize(self):
         self.run.total_wall_clock_s = round(
             time.monotonic() - self._run_start, 1
         )
         self.run.estimated_cost_units = round(self.run.estimated_cost_units)
-        self.run.total_cost_usd = round(self.run.total_cost_usd, 4)
+        if self.run.total_cost_usd is not None:
+            self.run.total_cost_usd = round(self.run.total_cost_usd, 4)
 
     def save(self):
         """Append metrics record to JSONL file."""
         record = asdict(self.run)
         record["_agent_timings"] = self._agent_timings
+        METRICS_PATH.parent.mkdir(parents=True, exist_ok=True)
         with open(METRICS_PATH, "a", encoding="utf-8") as f:
             f.write(json.dumps(record, separators=(",", ":")) + "\n")
         return record
@@ -303,10 +376,10 @@ def detect_regressions(records: list[dict], window: int = 3,
                 })
 
     # Cost regression (higher is worse)
-    current_cost = latest.get("total_cost_usd", 0)
-    prior_costs = [r.get("total_cost_usd", 0) for r in prior
+    current_cost = latest.get("total_cost_usd")
+    prior_costs = [r.get("total_cost_usd") for r in prior
                    if isinstance(r.get("total_cost_usd"), (int, float))]
-    if prior_costs:
+    if prior_costs and isinstance(current_cost, (int, float)):
         avg_cost = statistics.mean(prior_costs)
         if avg_cost > 0:
             delta = (current_cost - avg_cost) / avg_cost
@@ -348,8 +421,8 @@ def format_metrics_report(records: list[dict], last_n: int = 5) -> str:
         if r.get("override_applied"):
             consensus += "*"
         wall = r.get("total_wall_clock_s", 0)
-        cost_usd = r.get("total_cost_usd", 0)
-        cost_str = f"${cost_usd:.2f}" if cost_usd > 0 else "--"
+        cost_usd = r.get("total_cost_usd")
+        cost_str = f"${cost_usd:.2f}" if isinstance(cost_usd, (int, float)) else "n/a"
 
         lines.append(
             f"| {len(records) - last_n + i + 1} "
@@ -375,7 +448,7 @@ def format_metrics_report(records: list[dict], last_n: int = 5) -> str:
             ("total_wall_clock_s", "Wall Clock (s)"),
             ("rounds_to_consensus", "Rounds to Consensus"),
         ]:
-            vals = [r.get(key, 0) for r in last3]
+            vals = [r.get(key) for r in last3]
             if all(isinstance(v, (int, float)) for v in vals):
                 trend = "->"
                 if vals[-1] > vals[0] * 1.05:

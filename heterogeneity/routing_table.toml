@@ -1,7 +1,7 @@
-# Cross-CLI routing table for blitz-swarm v0.2.
+# Cross-CLI routing table for blitz-swarm.
 #
 # Maps (domain, role) -> cli_id. Defaults under [default] apply when no
-# domain-specific override exists. Fallback to claude if a CLI is missing.
+# domain-specific override exists. Fallback to codex if a CLI is missing.
 #
 # Anchor: Maryanskyy 2603.20324 — heterogeneity helps iff paired with
 # judge-driven selection (selector_synth, Phase 1). Without selection,
@@ -9,24 +9,24 @@
 # pays off when selector.enabled = true.
 
 [default]
-researcher       = "claude"
+researcher       = "codex"
 critic_factual   = "gemini"     # web grounding
-critic_logical   = "claude"
-critic_counterfactual = "claude"
-synthesizer      = "claude"
-selector_synth   = "claude"
+critic_logical   = "codex"
+critic_counterfactual = "codex"
+synthesizer      = "codex"
+selector_synth   = "codex"
 debater          = "codex"      # adversarial bias
-judge            = "claude"
+judge            = "codex"
 fact_checker     = "gemini"
 
 [domain.code]
 researcher       = "codex"
-critic_factual   = "claude"
-synthesizer      = "claude"
+critic_factual   = "codex"
+synthesizer      = "codex"
 
 [domain.logical-reasoning]
-researcher       = "claude"
-critic_logical   = "claude"
+researcher       = "codex"
+critic_logical   = "codex"
 debater          = "gemini"
 
 [domain.factual]
@@ -34,8 +34,7 @@ researcher       = "gemini"
 critic_factual   = "gemini"
 
 [domain.crypto]
-# Crypto-specialized: keep the v0.1.x homogeneous path by default since
-# the prompts are deeply tuned for Claude. Heterogeneity opt-in here.
-researcher       = "claude"
-critic_factual   = "claude"
-synthesizer      = "claude"
+# Crypto-specialized: homogeneous path by default; heterogeneity opt-in here.
+researcher       = "codex"
+critic_factual   = "codex"
+synthesizer      = "codex"

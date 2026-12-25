@@ -1,6 +1,6 @@
 """Mythos Swarm — JSON schemas for structured agent output.
 
-Passed to `claude -p --json-schema <schema>` to enforce shape.
+Passed to native-schema adapters or client-side validator to enforce shape.
 Matches the schema discipline of agents.py::AGENT_OUTPUT_SCHEMA.
 """
 
@@ -38,6 +38,11 @@ PLANNER_SCHEMA = {
                         "type": "array",
                         "items": {"type": "string"},
                         "description": "Bullet list of conditions the deliverable must meet.",
+                    },
+                    "depends_on": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "Optional upstream sub-spec IDs whose published interfaces this spec consumes.",
                     },
                 },
                 "required": ["id", "title", "description", "deliverable", "acceptance_criteria"],

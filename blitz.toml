@@ -1,18 +1,209 @@
 # Blitz-Swarm Configuration
+#
+# This file is the ONLY place model names live. Code names roles and tiers;
+# `[models]` maps roles to tiers, `[backend.providers.<id>.tiers]` maps tiers
+# to provider-native model strings. Resolution: backends/models.py
+# (override --model / BLITZ_MODEL -> BLITZ_MODEL_<ROLE> -> role tier ->
+# default tier -> provider legacy `model` -> error). `--list-models` prints
+# the resolved table for a backend without calling anything.
 
 [swarm]
 max_rounds = 4
-default_model = "sonnet"
 timeout_seconds = 300
+# The synthesizer reads everything and writes the most; it gets its own
+# budget (0 = twice timeout_seconds). Live 2026-11-04: Codex needed > 300 s.
+synthesizer_timeout_seconds = 600
+# Deep-tier planner calls take 60-240s live (30s hardcoded timeout guaranteed fallback).
+planner_timeout_seconds = 180
+# Inter-agent context window budget in characters (~12k tokens), decoupled from
+# [memory].max_context_tokens so researchers aren't truncated to ~170 words each.
+context_budget_chars = 48000
 max_agents = 10
+# Max simultaneous agent subprocess/API calls (0 = auto min(6, cpu_count)).
+# Env BLITZ_MAX_CONCURRENCY overrides.
+max_concurrency = 0
+quality_profile = "balanced"
 # Domain preset for role prompts. Loads from prompts/<domain>/.
 # Built-in: "general" (default), "crypto" (v0.1.x trading-research preset).
 # Custom domains: drop a folder in prompts/ with the same role files.
-domain = "crypto"
+domain = "general"
 # MAR-style persona-typed critics (factual / logical / counterfactual).
 # Off by default — flip to true to use the persona registry from
 # prompts/loader.py::assign_personas. Phase 1 mechanism (arXiv 2512.20845).
 persona_critics = false
+
+[models]
+# WP7: pin a role to another provider: `<role>_provider = "<provider id>"`.
+# A judge or critic on a different model family than the researchers is the
+# one provider-layer change the evidence says improves accuracy
+# (docs/audit/2026-11-04/FRONTIER-RESEARCH.md §1-3). Off by default.
+# judge_provider = "gemini"
+# critic_provider = "ollama"
+# Role -> tier. Tiers are abstract; providers map them to real model strings below.
+default       = "standard"
+researcher    = "standard"
+critic        = "standard"
+fact_checker  = "standard"
+quality_judge = "standard"
+synthesizer   = "deep"
+judge         = "standard"     # judge_ensemble + selector pairwise judges
+planner       = "deep"         # mythos (also agents.py LLM planning)
+executor      = "fast"         # mythos
+verifier      = "deep"         # mythos
+memory_ops    = "fast"         # gmemory LLM helpers
+guard         = "fast"         # cascade_guard LLM hooks (when enabled)
+
+[backend]
+default = "codex"
+# Leave empty to fail clearly when the default provider is unavailable. Add
+# provider ids like ["codex", "ollama"] to retry ONCE on the next provider
+# when a call errors for an "unavailable"-class reason (CLI missing, server
+# down, rate-limited). Timeouts and schema failures never fall back.
+fallback = []
+
+# ---------------------------------------------------------------------------
+# Codex CLI (default backend).
+# ---------------------------------------------------------------------------
+[backend.providers.codex]
+adapter = "codex_cli"
+reasoning_effort = "medium"      # live 2026-11-04: at "high" one researcher took 85 s and another timed out at 300 s        # codex model_reasoning_effort {minimal, low, medium, high, xhigh}
+sandbox = "read-only"
+approval_policy = "never"
+ephemeral = true
+[backend.providers.codex.tiers]
+# Live check 2026-11-04: this ChatGPT-account Codex (codex-cli 0.165) rejects
+# "gpt-5.5" ("not supported when using Codex with a ChatGPT account"); the
+# account's own ~/.codex/config.toml model is used for every tier until a
+# cheaper tier id is confirmed on the account.
+fast = "gpt-6.1-sol"
+standard = "gpt-6.1-sol"
+deep = "gpt-6.1-sol"
+
+# ---------------------------------------------------------------------------
+# Gemini CLI. Not installed on the reference machine; model ids unverified —
+# adjust to what `gemini -m` accepts for you.
+# ---------------------------------------------------------------------------
+[backend.providers.gemini]
+adapter = "gemini_cli"
+[backend.providers.gemini.tiers]
+fast = "gemini-2.5-flash"
+standard = "gemini-2.5-pro"
+deep = "gemini-2.5-pro"
+
+# ---------------------------------------------------------------------------
+# Ollama native API (/api/generate).
+# ---------------------------------------------------------------------------
+[backend.providers.ollama]
+adapter = "ollama_http"
+base_url = "http://localhost:11434"
+sandbox = "read-only"
+approval_policy = "never"
+ephemeral = true
+[backend.providers.ollama.tiers]
+fast = "qwen2.5:7b"
+standard = "qwen2.5:7b"
+deep = "qwen2.5:7b"
+
+# ---------------------------------------------------------------------------
+# Any OpenAI-compatible LOCAL endpoint (sparkd, LM Studio, llama.cpp server,
+# vLLM, ollama /v1) — no code change. `api_key_env` is optional: the NAME of
+# an env var holding a bearer token for local servers that require one.
+# Model ids are whatever the server lists under GET /models.
+# ---------------------------------------------------------------------------
+[backend.providers.local]
+adapter = "openai_http"
+base_url = "http://localhost:8080/v1"
+# api_key_env = "LOCAL_LLM_TOKEN"
+[backend.providers.local.tiers]
+fast = "local-model"
+standard = "local-model"
+deep = "local-model"
+
+# ---------------------------------------------------------------------------
+# Any other CLI — argv template, no code change. Placeholders: {model}
+# {prompt} {prompt_file} {system_prompt} {schema_file} {output_file} {effort}
+# {cwd}. Without {prompt}/{prompt_file} the prompt is piped on stdin. An
+# element whose placeholder has no value (no schema, no effort) is dropped
+# together with the flag before it. See backends/adapters/templates.py.
+# ---------------------------------------------------------------------------
+[backend.providers.mycli]
+adapter = "generic_cli"
+command = ["mycli", "--model", "{model}", "--prompt-file", "{prompt_file}", "--schema", "{schema_file}"]
+[backend.providers.mycli.tiers]
+fast = "mycli-small"
+standard = "mycli-default"
+deep = "mycli-large"
+
+# Optional per-provider pricing, consumed by metrics.py for cost reporting.
+# Absent -> cost is reported as n/a (never 0). USD per million tokens.
+# [backend.providers.codex.pricing."gpt-6.1-sol"]
+# input_per_mtok = 2.0
+# output_per_mtok = 8.0
+
+[guard]
+enabled = true
+# off / speed / balanced / strict: heuristic word-overlap screen (logged as
+# "heuristic screen" — it is NOT LLM adjudication). "max": real LLM claim
+# decomposition + contradiction adjudication on the `guard` role tier.
+mode = "balanced"
+
+[evolve]
+# EXPERIMENTAL, unwired: evolve/ (GEPA, AFlow, meta-loop), heterogeneity/
+# and scripts/optimize_prompts.py refuse to run while this is false.
+enabled = false
+gepa_max_metric_calls = 1500
+aflow_max_iters = 50
+
+[judge_ensemble]
+enabled = true
+n_judges = 3
+# With n_judges = 3 the KS distance between two rounds' score buckets can
+# only be 0, 1/3, 2/3 or 1, so any threshold below 0.34 means "identical
+# buckets two rounds running" (AUDIT 2026-10-27 M1). The ensemble now
+# persists across swarm rounds, so this compares round k with round k-1.
+ks_threshold = 0.05
+ks_consecutive = 2
+min_rounds = 2
+# Stopping rule: evaluator unanimity + holdout override is PRIMARY. Set
+# halt = true to let the ensemble's KS-stop also halt the swarm (secondary).
+halt = false
+
+[selector]
+enabled = true
+granularity = "section"
+n_judges = 3
+both_orders = true
+candidate_cap = 5
+patch_unique_grounded = true
+
+[grounding]
+# Zero-key, stdlib-only read-only search/fetch + EvidenceStore (v0.5).
+# Researchers plan queries; the harness fetches excerpts and injects fenced
+# [S#] handles. Disable with --no-grounding for offline/ablation runs.
+enabled = true
+providers = ["arxiv", "openalex", "crossref", "wikipedia"]
+max_queries_per_agent = 3
+max_results_per_query = 3
+offline = false
+llm_query_planning = true
+check_external_citations = true
+cache_path = "bench/cache/grounding.json"
+
+[deliberation]
+# v0.5 SOTA deliberation, stopping, and post-synthesis faithfulness gates.
+blind_evaluators = true
+crux_routing = true
+max_cruxes_per_round = 3
+ems_stopping = true
+best_round_return = true
+post_synthesis_audit = true
+
+[sync]
+# v0.6 Live Agentic Synchronisation (--mode sync): all agents live on a shared
+# CRDT ClaimGraph blackboard with reactive event wakeups and bounded concurrency.
+max_agent_cycles = 3
+coalesce_ms = 25
+timeout_seconds = 600
 
 [memory]
 max_context_tokens = 2000
@@ -21,6 +212,7 @@ hop_expansion = 1
 insight_dedup_threshold = 0.85
 query_link_threshold = 0.7
 llm_ops_threshold = 10  # activate LLM memory ops after this many queries
+gmemory_tier = 3
 
 [redis]
 host = "localhost"
@@ -29,8 +221,7 @@ db = 0
 
 [storage]
 sqlite_path = "memory.db"
-lancedb_path = "./memory_vectors"
-output_dir = "./output"
+output_dir = "./output"     # also holds metrics.jsonl and scratch/<run_id>/ cwds
 
 [eviction]
 query_archive_days = 90

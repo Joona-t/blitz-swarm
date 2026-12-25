@@ -1,6 +1,6 @@
 cff-version: 1.2.0
 message: "If you use or reference this work, please cite it as below."
-title: "Blitz-Swarm: Parallel Multi-Agent Consensus Architecture"
+title: "Blitz-Swarm: Config-driven parallel multi-agent research swarm on local CLIs"
 type: software
 authors:
   - given-names: Joona
@@ -8,16 +8,22 @@ authors:
     alias: Darkfire
 repository-code: "https://github.com/Joona-t/blitz-swarm"
 license-url: "https://github.com/Joona-t/blitz-swarm/blob/main/LICENSE"
-version: "0.1.0"
-date-released: "2026-03-12"
+version: "0.6.0"
+date-released: "2026-12-25"
 abstract: >-
-  A parallel multi-agent architecture where all agents execute simultaneously,
-  share memory through a live blackboard, and converge through unanimous voting
-  with explicit dissent preservation. Implements G-Memory Tier 1 with Tiers 2-3
-  proposed.
+  A parallel multi-agent research and engineering swarm featuring v0.6 Agentic
+  Synchronisation (CRDT ClaimGraph, reactive zero-polling event bus, live
+  no-waves --mode sync engine, Mythos live contract DAG, and a stdlib MCP
+  server) alongside Grounded SOTA consensus mode and hierarchical G-Memory.
+  Runs every agent through local CLIs or open-weight servers (Codex, Gemini,
+  Ollama, any OpenAI-compatible HTTP server, ACP v1, or any argv-templated CLI)
+  with zero external core dependencies and no paid token API on a default path.
 keywords:
   - multi-agent systems
+  - agentic synchronisation
+  - CRDT
   - parallel execution
   - consensus mechanisms
   - dissent preservation
   - G-Memory
+  - local LLM CLIs
