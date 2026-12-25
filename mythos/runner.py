@@ -7,7 +7,6 @@ artifacts to disk so a partial run is still useful for debugging.
 
 from __future__ import annotations
 
-import asyncio
 import time
 from dataclasses import dataclass, field
 from pathlib import Path

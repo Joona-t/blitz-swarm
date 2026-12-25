@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "blitz-swarm"
-version = "0.5.0"
+version = "0.6.0"
 description = "Parallel multi-agent swarm architecture for collective AI intelligence"
 readme = "README.md"
 license = "MIT"
@@ -33,13 +33,14 @@ acp = ["agent-client-protocol>=0.12,<2; python_version < '3.15'"]
 
 [project.scripts]
 blitz = "orchestrator:main"
+blitz-mcp = "mcp_server:main"
 
 [tool.setuptools]
 # Flat layout: top-level modules + packages listed explicitly so setuptools
 # does not try to auto-discover docs/, output/, prompts/, tests/ ...
 py-modules = [
     "agents", "blackboard", "config", "consensus", "context",
-    "embedder", "metrics", "mythos_swarm", "orchestrator",
+    "embedder", "mcp_server", "metrics", "mythos_swarm", "orchestrator",
 ]
 packages = [
     "backends", "backends.adapters",
@@ -54,6 +55,7 @@ packages = [
     "memory",
     "mythos",
     "prompts",
+    "sync",
 ]
 # Role prompts ship with the package (prompts/<domain>/*.md); blitz.toml and
 # mythos.toml are installed as data files and found by config.py's lookup

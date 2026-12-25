@@ -20,12 +20,11 @@ refuse unless `[evolve] enabled = true`.
 
 from __future__ import annotations
 
-import json
 import time
 import uuid
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Any, Callable, Iterable
+from typing import Any, Callable
 
 from evolve import require_enabled
 

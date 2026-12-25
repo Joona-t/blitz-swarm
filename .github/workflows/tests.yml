@@ -2,12 +2,17 @@ name: tests
 
 on:
   push:
-    branches: [main, "next/**"]
+    branches: [main, "next/**", "gemini"]
   pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   pytest:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
@@ -27,6 +32,7 @@ jobs:
   wheel:
     # WP8: the package must work as a real install, not only `pip install -e`.
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -43,11 +49,13 @@ jobs:
           cd /tmp
           /tmp/clean/bin/blitz --list-models
           /tmp/clean/bin/blitz --dry-run --no-llm-plan "wheel smoke topic"
-          /tmp/clean/bin/python -c "import orchestrator, prompts.loader, backends.adapters.acp; print('imports ok')"
+          /tmp/clean/bin/blitz --mode sync --dry-run --no-llm-plan "wheel sync smoke"
+          /tmp/clean/bin/python -c "import orchestrator, prompts.loader, backends.adapters.acp, sync, mcp_server; print('imports ok')"
 
   leak-gate:
     # No home folders or local paths in anything public.
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
         with:

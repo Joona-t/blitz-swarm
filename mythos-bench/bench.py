@@ -24,7 +24,6 @@ from pathlib import Path
 # Allow `python mythos-bench/bench.py` from repo root
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from lib import (  # noqa: E402
-    ARTIFACTS_DIR,
     BENCH_DIR,
     REPO_ROOT,
     RESULTS_DIR,

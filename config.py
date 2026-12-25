@@ -54,6 +54,7 @@ class SwarmConfig:
     planner_timeout_seconds: int = 180        # deep-tier planner timeout (was hardcoded 30s)
     context_budget_chars: int = 48000         # decoupled from [memory].max_context_tokens (was 8000)
     max_agents: int = 12
+    max_concurrency: int = 0          # 0 = auto min(6, cpu_count); env BLITZ_MAX_CONCURRENCY overrides
     domain: str = "general"           # which prompts/<domain>/ preset to load
     persona_critics: bool = False     # MAR-style persona-typed critics (Phase 1 opt-in)
     quality_profile: str = "balanced" # max / balanced / cheap
@@ -191,6 +192,15 @@ class DeliberationConfig:
 
 
 @dataclass
+class SyncConfig:
+    """`[sync]`: Live reactive Agentic Synchronisation engine (`--mode sync`, v0.6)."""
+
+    max_agent_cycles: int = 3              # hard per-agent cycle budget (1 initial + N-1 reactive responses)
+    coalesce_ms: int = 25                  # brief burst-coalescing window for evaluators
+    timeout_seconds: int = 600             # global wall-clock cap for live sync convergence
+
+
+@dataclass
 class RedisConfig:
     host: str = "localhost"
     port: int = 6379
@@ -233,6 +243,7 @@ class BlitzConfig:
     selector: SelectorConfig = field(default_factory=SelectorConfig)
     grounding: GroundingConfig = field(default_factory=GroundingConfig)
     deliberation: DeliberationConfig = field(default_factory=DeliberationConfig)
+    sync: SyncConfig = field(default_factory=SyncConfig)
     redis: RedisConfig = field(default_factory=RedisConfig)
     storage: StorageConfig = field(default_factory=StorageConfig)
     eviction: EvictionConfig = field(default_factory=EvictionConfig)
@@ -245,7 +256,7 @@ class BlitzConfig:
 
 _SIMPLE_SECTIONS = (
     "swarm", "memory", "guard", "judge_ensemble", "selector",
-    "grounding", "deliberation",
+    "grounding", "deliberation", "sync",
     "redis", "storage", "eviction", "evolve",
 )
 _KNOWN_SECTIONS = _SIMPLE_SECTIONS + ("models", "backend")

@@ -7,9 +7,10 @@ via asyncio.to_thread.
 
 from __future__ import annotations
 
-import asyncio
-import json
 from dataclasses import dataclass, field
+
+from context import fence_agent_output
+from sync.mythos_sync import run_executors_synchronized
 
 from . import _invoke
 from .policies import MythosConfig
@@ -48,11 +49,20 @@ class ExecutorOutput:
 
 def run_executor(sub_spec: dict, config: MythosConfig) -> ExecutorOutput:
     """Synchronous executor invocation. Wrap with asyncio.to_thread to parallelize."""
+    import json  # noqa: PLC0415
+
     spec_id = sub_spec.get("id", "unknown")
     system = _invoke.load_prompt("executor")
+    upstream = sub_spec.get("upstream_contracts") or []
+    clean_spec = {k: v for k, v in sub_spec.items() if k != "upstream_contracts"}
+    upstream_block = ""
+    if upstream:
+        fenced = fence_agent_output("sync_blackboard", "\n".join(str(u) for u in upstream))
+        upstream_block = f"## Synchronized upstream module contracts\n{fenced}\n\n"
     user = (
+        f"{upstream_block}"
         "## Your assigned sub-spec\n"
-        f"{json.dumps(sub_spec, indent=2)}\n\n"
+        f"{json.dumps(clean_spec, indent=2)}\n\n"
         "## Your job\n"
         "Produce the deliverable described above. Self-check against every "
         "acceptance criterion. Surface any concerns the verifier should know about.\n\n"
@@ -104,12 +114,16 @@ def run_executor(sub_spec: dict, config: MythosConfig) -> ExecutorOutput:
 async def run_executors_parallel(
     sub_specs: list[dict],
     config: MythosConfig,
+    *,
+    max_concurrency: int | None = None,
 ) -> list[ExecutorOutput]:
-    """Run all executors in parallel via asyncio.to_thread."""
+    """Run executors reactively over SyncBlackboard with bounded concurrency and live contract sharing."""
     if not sub_specs:
         return []
-    coros = [
-        asyncio.to_thread(run_executor, spec, config)
-        for spec in sub_specs
-    ]
-    return list(await asyncio.gather(*coros))
+    outputs, _ = await run_executors_synchronized(
+        sub_specs,
+        config,
+        run_one=run_executor,
+        max_concurrency=max_concurrency,
+    )
+    return outputs

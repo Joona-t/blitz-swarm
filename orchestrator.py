@@ -61,6 +61,8 @@ from mechanisms.selector_synth import (
 )
 from mechanisms.stopping import BestRoundSelector, EMSJudgePanel
 from metrics import METRICS_PATH, MetricsCollector
+from sync.concurrency import bounded_gather, resolve_max_concurrency
+from sync.engine import run_sync_swarm
 
 # ---------------------------------------------------------------------------
 # Constants — loaded from config.py / blitz.toml
@@ -584,12 +586,14 @@ async def blast_agents(
     sandbox: str | None = None,
     cfg=None,
     scratch_dir: Path | None = None,
+    max_concurrency: int | None = None,
 ) -> list[dict]:
-    """Invoke all agents in parallel and collect their outputs."""
-    coros = [
-        asyncio.to_thread(
+    """Invoke agents in parallel under bounded concurrency and collect outputs."""
+    limit = resolve_max_concurrency(max_concurrency, cfg)
+    thunks = [
+        (lambda a=agent: asyncio.to_thread(
             invoke_agent,
-            agent,
+            a,
             context,
             task,
             backend=backend,
@@ -597,10 +601,10 @@ async def blast_agents(
             sandbox=sandbox,
             cfg=cfg,
             scratch_dir=scratch_dir,
-        )
+        ))
         for agent in agents
     ]
-    return list(await asyncio.gather(*coros))
+    return await bounded_gather(thunks, limit=limit)
 
 
 # ---------------------------------------------------------------------------
@@ -1597,8 +1601,8 @@ async def run_swarm(
                 print(f"  Phase 0 (Grounding): retrieving sources across {list(grounding_engine.providers)}...")
                 g_start = time.monotonic()
                 guard_resolved = resolve_model("guard", selected_backend, runtime_cfg)
-                g_coros = [
-                    asyncio.to_thread(
+                g_thunks = [
+                    (lambda r=r: asyncio.to_thread(
                         plan_and_retrieve,
                         topic,
                         r.subtopic,
@@ -1611,10 +1615,10 @@ async def run_swarm(
                         sandbox=resolved_sandbox,
                         max_queries=int(runtime_cfg.grounding.max_queries_per_agent),
                         use_llm_queries=bool(runtime_cfg.grounding.llm_query_planning),
-                    )
+                    ))
                     for r in researchers
                 ]
-                await asyncio.gather(*g_coros)
+                await bounded_gather(g_thunks, limit=resolve_max_concurrency(None, runtime_cfg))
                 evidence_context = evidence_store.format_context()
                 print(
                     f"  Grounding done [{time.monotonic() - g_start:.1f}s]: "
@@ -1701,8 +1705,8 @@ async def run_swarm(
             evidence_context = evidence_store.format_context() if (grounding_enabled and len(evidence_store) > 0) else ""
             prior_claim_ids = guard.claim_ids_for_round(round_n - 1) if guard is not None else []
 
-            # Round 2+: single blast, every agent with role-appropriate context
-            coros = []
+            # Round 2+: single blast, every agent with role-appropriate context (bounded concurrency)
+            thunks = []
             for agent in blast_agents_list:
                 ctx = build_context(
                     prior_outputs,
@@ -1727,11 +1731,11 @@ async def run_swarm(
                         "Review updated findings independently. Have prior cruxes and factual "
                         "issues been resolved? Vote 'ready' if quality is sufficient, 'needs_work' if not."
                     )
-                coros.append(asyncio.to_thread(
+                thunks.append(lambda a=agent, c=ctx, t=task: asyncio.to_thread(
                     invoke_agent,
-                    agent,
-                    ctx,
-                    task,
+                    a,
+                    c,
+                    t,
                     backend=backend,
                     backend_id=selected_backend,
                     sandbox=resolved_sandbox,
@@ -1740,7 +1744,7 @@ async def run_swarm(
                 ))
 
             start = time.monotonic()
-            blast_outputs = list(await asyncio.gather(*coros))
+            blast_outputs = await bounded_gather(thunks, limit=resolve_max_concurrency(None, runtime_cfg))
             for bo in blast_outputs:
                 if prior_claim_ids and not bo.get("_error"):
                     bo["parent_claim_ids"] = list(prior_claim_ids)
@@ -2080,6 +2084,7 @@ def _dry_run(
     backend_id: str | None = None,
     quality_profile: str | None = None,
     sandbox: str | None = None,
+    mode: str = "consensus",
 ):
     """Show the agent plan without executing."""
     from agents import plan_agents
@@ -2104,7 +2109,14 @@ def _dry_run(
     else:
         print("Role pins: none (judges and critics share the researchers' provider; "
               "set [models] judge_provider = \"<id>\" for a cross-family judge)")
-    print(STAGING_BANNER)
+    if mode == "sync":
+        print(
+            f"Mode: sync (live reactive no-waves over CRDT ClaimGraph; "
+            f"max_concurrency={resolve_max_concurrency(None, cfg)}, "
+            f"max_agent_cycles={cfg.sync.max_agent_cycles}, coalesce_ms={cfg.sync.coalesce_ms})"
+        )
+    else:
+        print(STAGING_BANNER)
     print(
         f"v0.5 Grounding: {'on' if cfg.grounding.enabled else 'off'} "
         f"(providers={','.join(cfg.grounding.providers)}) | "
@@ -2162,9 +2174,14 @@ def _main():
     )
     parser.add_argument("topic", nargs="?", default=None, help="The topic / task spec")
     parser.add_argument(
-        "--mode", choices=["consensus", "mythos"], default="consensus",
-        help="Swarm mode: 'consensus' (default, flat parallel) or "
-             "'mythos' (hierarchical planner+executors+verifier)",
+        "--mode", choices=["consensus", "sync", "mythos"], default="consensus",
+        help="Swarm mode: 'consensus' (staged R1 + blast R2+), 'sync' (live reactive "
+             "no-waves Agentic Synchronisation over CRDT ClaimGraph), or 'mythos' "
+             "(planner + synchronized executors + verifier)",
+    )
+    parser.add_argument(
+        "--max-concurrency", type=int, default=None,
+        help="Maximum simultaneous agent subprocess/API calls (overrides BLITZ_MAX_CONCURRENCY)",
     )
     parser.add_argument(
         "--max-rounds", type=int, default=DEFAULT_MAX_ROUNDS,
@@ -2248,6 +2265,9 @@ def _main():
         # Resolution step 1 for every role in this process (backends/models.py).
         os.environ["BLITZ_MODEL"] = args.model
 
+    if args.max_concurrency is not None and args.max_concurrency > 0:
+        os.environ["BLITZ_MAX_CONCURRENCY"] = str(args.max_concurrency)
+
     if args.list_models:
         cfg = load_config()
         print(format_models_table(cfg, args.backend))
@@ -2271,7 +2291,28 @@ def _main():
             backend_id=args.backend,
             quality_profile=args.quality_profile,
             sandbox=args.sandbox,
+            mode=args.mode,
         )
+        return
+
+    if args.mode == "sync":
+        summary = asyncio.run(
+            run_sync_swarm(
+                args.topic,
+                max_cycles=args.max_rounds,
+                use_redis=not args.no_redis,
+                backend_id=args.backend,
+                quality_profile=args.quality_profile,
+                sandbox=args.sandbox,
+                use_selector=False if args.no_selector else None,
+                use_cascade_guard=False if args.no_cascade_guard else None,
+                use_grounding=False if args.no_grounding else None,
+                use_post_audit=False if args.no_post_audit else None,
+                use_llm_plan=not args.no_llm_plan,
+                max_concurrency=args.max_concurrency,
+            )
+        )
+        print(f"Done. Output at: {summary.filepath} (trace: {summary.trace_path})")
         return
 
     filepath = asyncio.run(

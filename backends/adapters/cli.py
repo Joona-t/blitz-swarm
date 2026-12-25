@@ -33,7 +33,6 @@ from backends.core import (
     combined_prompt,
     normalize_result,
     parse_json_loose,
-    strip_strict_nulls,
     to_strict_output_schema,
     validate_json_schema,
 )

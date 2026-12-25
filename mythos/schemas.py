@@ -39,6 +39,11 @@ PLANNER_SCHEMA = {
                         "items": {"type": "string"},
                         "description": "Bullet list of conditions the deliverable must meet.",
                     },
+                    "depends_on": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "Optional upstream sub-spec IDs whose published interfaces this spec consumes.",
+                    },
                 },
                 "required": ["id", "title", "description", "deliverable", "acceptance_criteria"],
             },

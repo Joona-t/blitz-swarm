@@ -26,8 +26,8 @@ import math
 import sqlite3
 import time
 import uuid
-from dataclasses import dataclass, field
-from typing import Iterable, Sequence
+from dataclasses import dataclass
+from typing import Sequence
 
 
 PROMOTION_N = 3

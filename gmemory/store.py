@@ -132,7 +132,9 @@ class MemoryStore:
         """Open (creating / migrating as needed) the SQLite file at `path`."""
         path = Path(path)
         path.parent.mkdir(parents=True, exist_ok=True)
-        db = sqlite3.connect(str(path), check_same_thread=False)
+        db = sqlite3.connect(str(path), timeout=30.0, check_same_thread=False)
+        db.execute("PRAGMA journal_mode = WAL")
+        db.execute("PRAGMA busy_timeout = 30000")
         if path.exists() and is_legacy(db):
             # The migration drops the legacy tables in place; keep a one-time
             # copy next to the file so a bad migration is never data loss.
@@ -140,7 +142,9 @@ class MemoryStore:
             if not backup.exists():
                 db.close()
                 shutil.copy2(path, backup)
-                db = sqlite3.connect(str(path), check_same_thread=False)
+                db = sqlite3.connect(str(path), timeout=30.0, check_same_thread=False)
+                db.execute("PRAGMA journal_mode = WAL")
+                db.execute("PRAGMA busy_timeout = 30000")
         migrate_db(db)
         db.execute("PRAGMA foreign_keys = ON")
         if embedder == "auto":

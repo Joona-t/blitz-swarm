@@ -22,10 +22,9 @@ orchestrator integration replaces with a Claude CLI subprocess.
 from __future__ import annotations
 
 import asyncio
-import math
 import statistics
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Callable, Iterable, Literal
 
 

@@ -32,7 +32,7 @@ import itertools
 import re
 import uuid
 from dataclasses import dataclass, field
-from typing import Callable, Iterable, Literal
+from typing import Callable, Literal
 
 
 # ---------------------------------------------------------------------------

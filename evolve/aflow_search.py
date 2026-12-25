@@ -28,7 +28,7 @@ import random
 import warnings
 from dataclasses import dataclass, field, replace
 from enum import Enum
-from typing import Callable, Iterable
+from typing import Callable
 
 from evolve import require_enabled
 

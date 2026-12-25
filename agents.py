@@ -12,7 +12,7 @@ arXiv 2512.20845).
 
 import json
 import sys
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 from prompts.loader import (
     PromptLoader,
@@ -313,7 +313,6 @@ def _cap_plan(researcher_count: int, critic_count: int, needs_fc: bool,
     researchers shrink first, then critics, then the fact-checker.
     Floors: 1 researcher, 1 critic."""
     fixed = 2 if include_quality_judge else 1
-    min_total = 2 + fixed
     while True:
         total = researcher_count + critic_count + int(needs_fc) + fixed
         if total <= max_agents:

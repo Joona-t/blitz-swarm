@@ -215,7 +215,7 @@ def verify_agent_output_grounding(
     ext_resolved = 0
     ext_verifiable = 0
     if check_external_citations and text:
-        from bench.citations import NOT_FOUND, RESOLVED, TITLE_MISMATCH, UNVERIFIABLE, check_report
+        from bench.citations import NOT_FOUND, TITLE_MISMATCH, check_report
 
         ext_check = check_report(
             text,

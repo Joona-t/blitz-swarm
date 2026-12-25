@@ -19,6 +19,9 @@ planner_timeout_seconds = 180
 # [memory].max_context_tokens so researchers aren't truncated to ~170 words each.
 context_budget_chars = 48000
 max_agents = 10
+# Max simultaneous agent subprocess/API calls (0 = auto min(6, cpu_count)).
+# Env BLITZ_MAX_CONCURRENCY overrides.
+max_concurrency = 0
 quality_profile = "balanced"
 # Domain preset for role prompts. Loads from prompts/<domain>/.
 # Built-in: "general" (default), "crypto" (v0.1.x trading-research preset).
@@ -212,6 +215,13 @@ max_cruxes_per_round = 3
 ems_stopping = true
 best_round_return = true
 post_synthesis_audit = true
+
+[sync]
+# v0.6 Live Agentic Synchronisation (--mode sync): all agents live on a shared
+# CRDT ClaimGraph blackboard with reactive event wakeups and bounded concurrency.
+max_agent_cycles = 3
+coalesce_ms = 25
+timeout_seconds = 600
 
 [memory]
 max_context_tokens = 2000

@@ -10,7 +10,6 @@ from __future__ import annotations
 import re
 import sqlite3
 from collections import defaultdict
-from typing import Iterable
 
 RRF_K = 60
 _TOKEN_RE = re.compile(r"\w+", re.UNICODE)

@@ -25,10 +25,13 @@ def test_pyproject_ships_prompts_configs_and_entry_point():
     st = meta["tool"]["setuptools"]
     assert "prompts" in st["packages"]
     assert "grounding" in st["packages"]
+    assert "sync" in st["packages"]
+    assert "mcp_server" in st["py-modules"]
     assert st["package-data"]["prompts"] == ["*/*.md"]
     assert set(st["data-files"]["share/blitz-swarm"]) == {"blitz.toml", "mythos.toml"}
     assert meta["project"]["scripts"]["blitz"] == "orchestrator:main"
-    assert meta["project"]["version"] == "0.5.0"
+    assert meta["project"]["scripts"]["blitz-mcp"] == "mcp_server:main"
+    assert meta["project"]["version"] == "0.6.0"
 
 
 def test_find_config_file_order(tmp_path, monkeypatch):

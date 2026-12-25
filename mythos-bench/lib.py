@@ -276,10 +276,8 @@ def run_pytest(directory: Path, target: str) -> PytestResult:
     )
     out = proc.stdout + proc.stderr
     passed = failed = errors = 0
-    summary_line = ""
     for line in out.splitlines():
         if "passed" in line or "failed" in line or "error" in line:
-            summary_line = line
             for m in re.finditer(r"(\d+)\s+(passed|failed|error)", line):
                 n, kind = int(m.group(1)), m.group(2)
                 if kind == "passed":
