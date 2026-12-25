@@ -180,7 +180,9 @@ def migrate_db(db: sqlite3.Connection) -> dict:
 
 def migrate_path(path: Path | str) -> dict:
     """Open `path`, migrate it, close it. The report says what happened."""
-    db = sqlite3.connect(str(path))
+    db = sqlite3.connect(str(path), timeout=30.0)
+    db.execute("PRAGMA journal_mode = WAL")
+    db.execute("PRAGMA busy_timeout = 30000")
     try:
         return migrate_db(db)
     finally:

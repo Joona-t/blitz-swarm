@@ -36,11 +36,10 @@ import subprocess
 import statistics
 import sys
 import time
-import uuid
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Awaitable, Callable, Iterable, Sequence
+from typing import Any, Awaitable, Callable, Sequence
 
 # Make the blitz-swarm package root importable when running as a module.
 _REPO_ROOT = Path(__file__).resolve().parent.parent

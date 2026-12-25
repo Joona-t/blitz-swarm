@@ -52,7 +52,6 @@ def ref_label(label: str, ref: str) -> str:
 def _report_path(run_dir: Path, row: dict) -> Path | None:
     """Committed copy first (<run>/reports/<prompt_id>.md or <key>.md), then
     the path the runner recorded (repo-relative or ~-collapsed)."""
-    from bench.arms import prompt_key
     candidates = [run_dir / "reports" / f"{row.get('prompt_id')}.md"]
     recorded = str(row.get("output_md_path") or "")
     if recorded:

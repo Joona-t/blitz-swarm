@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import sqlite3
 from dataclasses import dataclass, field
-from typing import Callable, Iterable
+from typing import Callable
 
 from gmemory.hybrid import bm25_search, rrf_fuse
 from gmemory.insight_graph import InsightGraph

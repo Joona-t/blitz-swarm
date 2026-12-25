@@ -8,17 +8,14 @@ a pluggable `distill_fn` so tests can run without LLM calls.
 from __future__ import annotations
 
 import json
-import math
 import sqlite3
 import time
 import uuid
-from dataclasses import dataclass, field
-from typing import Callable, Iterable, Sequence
+from dataclasses import dataclass
+from typing import Callable, Iterable
 
 from gmemory.promotion import (
-    _decode_blob,
     _encode_blob,
-    cosine,
     evaluate_candidates,
 )
 

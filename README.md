@@ -1,18 +1,25 @@
 # Blitz-Swarm
 
-**A parallel multi-agent research swarm that runs on the CLIs you already pay for. Consensus mode (researchers → critics → judges → synthesizer) and Mythos mode (planner → parallel executors → verifier), one config-driven model/provider layer, a memory that actually runs, and an honest set of limits.**
+**A live, parallel multi-agent research & engineering swarm that runs on the CLIs you already pay for — featuring v0.6 Agentic Synchronisation (CRDT Claim Graph, reactive no-waves event bus, Mythos live contract sync, and a stdlib MCP server), Grounded SOTA consensus mode, and hierarchical G-Memory.**
 
-[![Tests](https://img.shields.io/badge/tests-979_passing_·_17_skipped-brightgreen)](#testing)
-[![Version](https://img.shields.io/badge/version-v0.5.0-blue)](CHANGELOG.md)
+[![Tests](https://img.shields.io/badge/tests-991_passing_·_17_skipped-brightgreen)](#testing)
+[![Version](https://img.shields.io/badge/version-v0.6.0-blue)](CHANGELOG.md)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
 ---
 
 ## Abstract
 
-Blitz-Swarm is a zero-dependency (stdlib-only core) grounded multi-agent research swarm that runs on the local CLIs or open-weight servers you already run (Claude Code, Codex, Gemini, Ollama, vLLM/OpenAI-HTTP, ACP v1, or any argv-template CLI). Nothing calls a paid token API on a default path.
+Blitz-Swarm is a zero-dependency (stdlib-only core) multi-agent swarm that runs on the local CLIs or open-weight servers you already run (Claude Code, Codex, Gemini, Ollama, vLLM/OpenAI-HTTP, ACP v1, or any argv-template CLI). Nothing calls a paid token API on a default path.
 
-**v0.5.0 ("Grounded SOTA")** upgrades the research architecture from flat tool-less consensus to a verified evidence-and-crux pipeline:
+**v0.6.0 ("Agentic Synchronisation")** brings the founding `BLITZ-SWARM.md` vision (*"No waves. All agents live. Shared live blackboard."*) to life on top of v0.5's Grounded SOTA verification stack:
+- **CRDT Shared Claim Graph & Reactive Event Bus (`sync/state.py`)**: monotonic logical revision clock + typed append-only event log + zero-polling `asyncio.Condition` subscriptions (`wait_for_events`) + mathematically commutative, associative, idempotent `ClaimNode`/`ClaimGraph` CRDT joins so concurrent agents never overwrite each other's evidence, challenges, or retractions.
+- **True "No Waves" Reactive Live Swarm (`--mode sync`, `sync/engine.py`)**: researchers and evaluators run live simultaneously under a bounded `asyncio.Semaphore` admission controller (`sync/concurrency.py`). Evaluators wake the millisecond the first researcher publishes claims (zero waiting for the slowest peer), and challenges wake **only** the challenged claim's author (unchallenged peers sleep at 0 token cost), converging on equilibrium or quiescence with full `.sync_trace.json` causal traces.
+- **Mythos Live Contract Synchronization (`sync/mythos_sync.py`)**: executors share published interfaces/signatures mid-flight over `SyncBlackboard`, allowing downstream `depends_on` specs to wake reactively with fenced upstream contracts as soon as their dependencies finish (with cycle-safe deadlock prevention).
+- **Zero-Dependency Stdlib MCP Server (`mcp_server.py` / `blitz-mcp`)**: exposes `blitz_list_models`, `blitz_plan`, `blitz_memory_query`, `blitz_run_sync`, `blitz_run_consensus`, and `blitz_run_mythos` over JSON-RPC 2.0 stdio so any agent harness can synchronize with Blitz-Swarm natively.
+- **Hardened SQLite WAL & Bounded Concurrency**: `gmemory` enables WAL + 30s `busy_timeout` on every connection; all parallel fan-outs (`blast_agents`, Round 2+, grounding, Mythos executors) honor `max_concurrency` / `BLITZ_MAX_CONCURRENCY`.
+
+**v0.5.0 ("Grounded SOTA")** capabilities preserved and composed with v0.6:
 - **Zero-key read-only grounding (`grounding/`)**: two-phase query planning + concurrent SSRF-hardened retrieval across arXiv, OpenAlex, Crossref, and Wikipedia into a per-run `EvidenceStore` (`[S1]`, `[S2]`, ...), working uniformly across every backend including bare local models.
 - **Deterministic Grounding Gate & Post-Synthesis Faithfulness Audit (`grounding/post_audit.py`)**: verifies every `[S#]` handle and raw arXiv/DOI/URL citation on *both* researchers and final synthesis (addressing Hirsch et al. EMNLP 2026: 84.7% of report errors originate at synthesis), and automatically preserves any grounded minority claim dropped during synthesis.
 - **Crux isolation, blinded evaluators & EMS safe-lead stopping (`mechanisms/{crux,stopping}.py`)**: evaluators are blinded to peer votes; Round 2+ routes targeted retrieval and focused crux prompts only to pivotal/disputed items; EMS safe-lead judging skips redundant calls; `BestRoundSelector` detects overthinking collapse and returns the highest-objective round.
@@ -20,7 +27,7 @@ Blitz-Swarm is a zero-dependency (stdlib-only core) grounded multi-agent researc
 - **Evidence-grounded `CascadeGuard` & Subtask-level G-Memory (`gmemory/skills.py`)**: verified `EvidenceStore` claims replace echo-chamber corroboration as Green anchors, real `parent_claim_ids` activate genealogy taint propagation, contrastive entities no longer trigger false-Red blocks, and Tier 3 adds utility-scored (`specificity × abstractness`), poison-screened, transfer-gated subtask skills.
 - **Grounded baseline arm (`bench/arms.py::B1G`)**: enables fair equal-tools comparison (`B1+search` vs `S+search`).
 
-What has **not** changed: no live n≥20 grounded cross-arm pilot has been executed yet on v0.5.0. All mechanisms are verified offline against fake harnesses and adversarial fault-injection fixtures. See [Honest limitations](#honest-limitations).
+What has **not** changed: no live n≥20 cross-arm pilot has been executed yet on v0.5.0 or v0.6.0. All mechanisms are verified offline against fake harnesses, property tests, and adversarial fault-injection fixtures. See [Honest limitations](#honest-limitations).
 
 ---
 
@@ -184,8 +191,14 @@ pytest -q                        # 745 passed, 14 skipped, ~6 s, no model call
 Optional extras (graceful degradation when absent): `redis` (Redis blackboard, otherwise in-memory), `lancedb` + `sentence-transformers` (vector retrieval, otherwise FTS5 only), `scipy` (bench uses it when present; exact Student-t otherwise), `gepa` (only for the gated `scripts/optimize_prompts.py`). `anthropic` is not an extra: install it by hand only for `contrib/managed_agents` (paid, opt-in). Declared extras: `redis`, `memory`, `bench`, `gepa`, `dev` in `pyproject.toml`.
 
 ```bash
+# Live Agentic Synchronisation mode (v0.6): all agents live, zero wave barrier, CRDT ClaimGraph
+python orchestrator.py "Explain SQLite WAL mode internals" --mode sync --no-redis --max-concurrency 4
+
 # Consensus mode on the default provider (blitz.toml: claude). Agents are subprocesses of your own CLI.
 python orchestrator.py "Explain SQLite WAL mode internals" --no-redis
+
+# Expose Blitz-Swarm as a zero-dependency stdio MCP server for Claude Code / Antigravity / Sparky
+python mcp_server.py                                  # or `blitz-mcp` after pip install
 
 # Same on Claude CLI; synthesizer on Fable 5.1
 python orchestrator.py "Explain SQLite WAL mode internals" --backend claude --no-redis

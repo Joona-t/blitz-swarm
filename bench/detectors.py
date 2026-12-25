@@ -18,7 +18,7 @@ covered by the regression-suite pytest cases that monkey-patch agents.
 from __future__ import annotations
 
 import re
-from typing import Iterable, Sequence
+from typing import Sequence
 
 
 # ----------------------------------------------------------------------

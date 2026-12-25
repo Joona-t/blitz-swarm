@@ -38,7 +38,7 @@ def test_claude_adapter_raises_max_turns_to_2_when_native_schema_is_requested(mo
 
 
 def test_blitz_swarm_version_reads_local_pyproject_first():
-    assert bench_runner._blitz_swarm_version() == "0.5.0"
+    assert bench_runner._blitz_swarm_version() == "0.6.0"
 
 
 def test_plan_agents_does_not_waste_max_agents_slot_when_quality_judge_excluded():

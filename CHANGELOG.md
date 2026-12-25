@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.6.0] — 2026-12-25 "Agentic Synchronisation"
+
+Brings the founding `BLITZ-SWARM.md` vision (*"No waves. All agents live. Shared live blackboard."*) to life on top of v0.5's Grounded SOTA stack.
+
+- **CRDT Shared Claim Graph & Reactive Event Bus (`sync/state.py`):** Monotonic logical clock (`revision`), immutable typed `SyncEvent` log, zero-polling `asyncio.Condition` reactive subscriptions (`wait_for_events`), optional Redis stream mirroring, blinded evaluator rendering, and mathematically commutative/associative/idempotent `ClaimNode`/`ClaimGraph` joins (`proposed | verified | disputed | retracted`).
+- **Live "No Waves" Reactive Swarm (`--mode sync`, `sync/engine.py`):** All researchers and evaluators launch live concurrently under bounded concurrency; evaluators wake as soon as the first researcher publishes claims (zero waiting for slowest sibling), challenges wake *only* the challenged claim's author with targeted grounding/retraction support, and equilibrium/quiescence convergence writes full `.sync_trace.json` causal timelines alongside `.md`, `.rounds.json`, `.evidence.json`, and `.audit.json`.
+- **Mythos Live Contract Synchronization (`sync/mythos_sync.py`, `mythos/executor.py`, `mythos/schemas.py`):** Executors publish extracted function/class/interface signatures onto `SyncBlackboard` mid-flight so downstream `depends_on` specs wake reactively with fenced upstream contracts, with deterministic cycle sanitization preventing deadlocks.
+- **Unified Bounded Concurrency (`sync/concurrency.py`):** Enforces `asyncio.Semaphore` admission control (`--max-concurrency` / `BLITZ_MAX_CONCURRENCY` / `[swarm].max_concurrency`) across `blast_agents`, Round 2+, grounding retrieval, Mythos executors, and `--mode sync`.
+- **Zero-Dependency Stdlib MCP Server (`mcp_server.py` / `blitz-mcp`):** Exposes `blitz_list_models`, `blitz_plan`, `blitz_memory_query`, `blitz_run_sync`, `blitz_run_consensus`, and `blitz_run_mythos` over JSON-RPC 2.0 stdio so external agents can synchronize with Blitz-Swarm natively.
+- **Hardening & Hygiene:** Enforced SQLite WAL + 30s `busy_timeout` on every `gmemory` connection open; fixed all 37 `ruff` lint errors across the repo; added CI `concurrency` cancel-in-progress and `timeout-minutes` in `.github/workflows/tests.yml`.
+
 ## [0.5.0] — 2026-12-10 "Grounded SOTA"
 
 Audit & upgrade cut from `next/v0.4` (`6702103`). Trail: `BUGS_AND_ITERATIONS.md` ITER-V05.
