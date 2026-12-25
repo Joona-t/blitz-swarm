@@ -12,6 +12,7 @@ Rules an agent must follow here, each paired with what enforces it. A rule with
 | Every adapter passes the conformance suite before it is called supported | `tests/test_conformance.py` (registry adapter missing from the table fails) | ACP adapter, 2026-11-04 |
 | README harness table matches the adapters' declarations | `tests/test_docs_truth.py` | v0.4.0 |
 | `--dry-run` and `--list-models` never call a model | `tests/test_provider_pins.py::test_list_models_cli_is_model_free` (PATH=/nonexistent) | PR #2 defect 5 |
+| No Claude CLI adapter, Anthropic contrib, or AI `Co-Authored-By` trailers | `tests/test_no_claude_cli.py` | MITNC-1.0 policy, 2026-12-25 |
 
-Commit identity: `215574532+Joona-t@users.noreply.github.com`. Commits end with the
-`Co-Authored-By` line for the model that made them.
+Commit identity: `215574532+Joona-t@users.noreply.github.com`. Sole author: Joona
+Tyrninoksa. Never add `Co-Authored-By` trailers for Claude or any AI model.

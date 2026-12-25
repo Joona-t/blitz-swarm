@@ -410,10 +410,10 @@ def test_memory_llm_routes_through_memory_ops_tier_with_fake_backend(monkeypatch
     import backends
     monkeypatch.setattr(backends, "make_provider_backend", lambda *a, **k: fake)
 
-    llm = llm_ops.build_memory_llm(cfg, backend_id="claude")
+    llm = llm_ops.build_memory_llm(cfg, backend_id="codex")
     assert llm is not None
-    expected = backends.resolve_model("memory_ops", "claude", cfg)
-    assert llm.model == expected.model and llm.backend_id == "claude"
+    expected = backends.resolve_model("memory_ops", "codex", cfg)
+    assert llm.model == expected.model and llm.backend_id == "codex"
 
     cands = llm.distill("t", "resolved", [{"agent_id": "r", "findings": "f"}])
     assert [c.content for c in cands] == ["LLM lesson"] and cands[0].tags == ["domain:db"]

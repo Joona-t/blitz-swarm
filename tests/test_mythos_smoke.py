@@ -46,21 +46,21 @@ def test_role_tier_resolution_order(monkeypatch):
     cfg = load_config()
     for var in ("BLITZ_MODEL", "BLITZ_MODEL_PLANNER", "BLITZ_MODEL_EXECUTOR", "BLITZ_BACKEND"):
         monkeypatch.delenv(var, raising=False)
-    claude = cfg.backend.get_provider("claude")
-    claude.model = "legacy-provider-wide"          # must NOT win over the role tier
+    codex = cfg.backend.get_provider("codex")
+    codex.model = "legacy-provider-wide"          # must NOT win over the role tier
 
-    deep = resolve_role_model("planner", "deep", cfg, mode_backend="claude")
-    assert (deep.model, deep.tier, deep.effort) == (claude.tiers["deep"], "deep", claude.effort["deep"])
-    fast = resolve_role_model("planner", "fast", cfg, mode_backend="claude")
-    assert fast.model == claude.tiers["fast"]
+    deep = resolve_role_model("planner", "deep", cfg, mode_backend="codex")
+    assert (deep.model, deep.tier, deep.effort) == (codex.tiers["deep"], "deep", codex.effort.get("deep") or codex.reasoning_effort)
+    fast = resolve_role_model("planner", "fast", cfg, mode_backend="codex")
+    assert fast.model == codex.tiers["fast"]
     # no overlay tier -> blitz.toml [models].planner
-    base = resolve_role_model("planner", "", cfg, mode_backend="claude")
+    base = resolve_role_model("planner", "", cfg, mode_backend="codex")
     assert base.tier == cfg.models.roles["planner"]
 
     monkeypatch.setenv("BLITZ_MODEL_PLANNER", "fast")
-    assert resolve_role_model("planner", "deep", cfg, mode_backend="claude").model == claude.tiers["fast"]
+    assert resolve_role_model("planner", "deep", cfg, mode_backend="codex").model == codex.tiers["fast"]
     monkeypatch.setenv("BLITZ_MODEL", "cli-override")
-    assert resolve_role_model("planner", "deep", cfg, mode_backend="claude").model == "cli-override"
+    assert resolve_role_model("planner", "deep", cfg, mode_backend="codex").model == "cli-override"
 
 
 def test_mythos_tier_not_defined_by_provider_raises(monkeypatch):
@@ -77,7 +77,7 @@ def test_mythos_tier_not_defined_by_provider_raises(monkeypatch):
         monkeypatch.delenv(var, raising=False)
     cfg = load_config()
     with pytest.raises(ModelResolutionError, match="ultra"):
-        resolve_role_model("planner", "ultra", cfg, mode_backend="claude")
+        resolve_role_model("planner", "ultra", cfg, mode_backend="codex")
 
 
 def test_invoke_sets_model_role_and_keeps_unknown_cost_none(monkeypatch):
@@ -199,7 +199,7 @@ def test_load_mythos_config_with_toml():
     cfg = load_mythos_config(REPO_ROOT / "mythos.toml")
     # v0.3.0: mythos.toml [models] names TIERS, resolved per backend through
     # backends.models.resolve_model (claude deep tier = Fable 5.1).
-    assert cfg.backend == "claude"   # Mythos-mode default provider (Fable 5.1 deep tier)
+    assert cfg.backend == ""         # inherits blitz.toml [backend] default
     assert cfg.planner_model == "deep"
     assert cfg.executor_model == "fast"
     assert cfg.verifier_model == "deep"
@@ -450,8 +450,8 @@ def test_mode_backend_precedence(monkeypatch):
     assert resolve_role_model("planner", "deep", cfg, mode_backend=other).backend_id == cfg.backend.default
 
 
-def test_mythos_default_backend_resolves_planner_to_claude_deep_tier(monkeypatch):
-    """Owner ask #1: `--mode mythos` with no flags runs planner/verifier on the claude deep tier."""
+def test_mythos_default_backend_resolves_planner_to_default_deep_tier(monkeypatch):
+    """`--mode mythos` with no flags runs planner/verifier on the default provider's deep tier."""
     sys.path.insert(0, str(REPO_ROOT))
     try:
         from config import load_config
@@ -463,8 +463,10 @@ def test_mythos_default_backend_resolves_planner_to_claude_deep_tier(monkeypatch
         monkeypatch.delenv(v, raising=False)
     cfg = load_config(REPO_ROOT / "blitz.toml")
     mcfg = load_mythos_config(REPO_ROOT / "mythos.toml")
+    expected_pid = mcfg.backend or cfg.backend.default
+    provider = cfg.backend.providers[expected_pid]
     for role in ("planner", "verifier"):
         r = resolve_role_model(role, mcfg.tier_for(role), cfg, mode_backend=mcfg.backend or None)
-        assert r.backend_id == "claude" and r.tier == "deep"
-        assert r.model == cfg.backend.providers["claude"].tiers["deep"]
-        assert r.effort == cfg.backend.providers["claude"].effort.get("deep")
+        assert r.backend_id == expected_pid and r.tier == "deep"
+        assert r.model == provider.tiers["deep"]
+        assert r.effort == (provider.effort.get("deep") or provider.reasoning_effort or None)

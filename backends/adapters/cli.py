@@ -1,4 +1,4 @@
-"""CLI backend adapters for Codex, Claude, and Gemini.
+"""CLI backend adapters for Codex and Gemini.
 
 Adapters carry no model defaults: the model string arrives on every
 `AgentCall` from `backends.models.resolve_model`, or as the provider's
@@ -18,13 +18,11 @@ from pathlib import Path
 
 from backends.core import (
     COST_PRICED,
-    COST_REPORTED,
     COST_UNKNOWN,
     DEFAULT_APPROVAL,
     DEFAULT_SANDBOX,
     SCHEMA_NATIVE,
     SCHEMA_VALIDATE,
-    TOOL_ALLOWLIST,
     TOOL_NONE,
     TOOL_SANDBOX,
     AgentCall,
@@ -34,12 +32,7 @@ from backends.core import (
     normalize_result,
     parse_json_loose,
     to_strict_output_schema,
-    validate_json_schema,
 )
-
-# Prompts larger than this go to `claude -p` via stdin instead of argv
-# (argv has an OS limit; stdin does not). backends-07.
-CLAUDE_STDIN_PROMPT_BYTES = 100 * 1024
 
 NO_MODEL_ERROR = (
     "no model resolved for this call: configure [models] + "
@@ -288,46 +281,6 @@ class CodexLocalBackend:
             )
 
 
-# ---------------------------------------------------------------------------
-# Claude
-# ---------------------------------------------------------------------------
-
-_CLAUDE_HELP_TEXT: str | None = None
-
-
-def _claude_help_text() -> str:
-    """`claude --help` output, probed once per process (not a model call).
-
-    Tests reset the cache with `reset_claude_probe_cache()` and mock
-    `subprocess.run`.
-    """
-    global _CLAUDE_HELP_TEXT
-    if _CLAUDE_HELP_TEXT is None:
-        try:
-            proc = subprocess.run(
-                ["claude", "--help"], capture_output=True, text=True, timeout=20,
-            )
-            _CLAUDE_HELP_TEXT = f"{proc.stdout or ''}{proc.stderr or ''}"
-        except Exception:
-            _CLAUDE_HELP_TEXT = ""
-    return _CLAUDE_HELP_TEXT
-
-
-def claude_supports_flag(flag: str) -> bool:
-    """True when `claude --help` advertises `flag` (e.g. "--effort",
-    "--max-turns"). A flag the installed CLI does not list is never sent."""
-    return flag in _claude_help_text()
-
-
-def claude_supports_effort() -> bool:
-    return claude_supports_flag("--effort")
-
-
-def reset_claude_probe_cache() -> None:
-    global _CLAUDE_HELP_TEXT
-    _CLAUDE_HELP_TEXT = None
-
-
 def _scratch_cwd(call: AgentCall, tmp: Path) -> Path:
     """Working directory for a CLI invocation: the call's explicit cwd (the
     orchestrator passes output/scratch/<run_id>/) or a throwaway temp dir.
@@ -338,161 +291,6 @@ def _scratch_cwd(call: AgentCall, tmp: Path) -> Path:
         cwd.mkdir(parents=True, exist_ok=True)
         return cwd
     return tmp
-
-
-@dataclass
-class ClaudeCLIBackend:
-    model: str | None = None
-    reasoning_effort: str | None = None
-    backend_id: str = "claude"
-    adapter_kind: str = "claude_cli"
-
-    capabilities = BackendCapabilities(
-        adapter_kind="claude_cli",
-        structured_output=True,
-        schema_enforcement=True,
-        local=True,
-        schema_policy=SCHEMA_NATIVE,      # --json-schema -> structured_output
-        tool_policy=TOOL_ALLOWLIST,       # --tools "" / --tools a,b
-        cost_policy=COST_REPORTED,        # total_cost_usd in the envelope
-        effort=True,
-        max_turns=True,
-    )
-
-    def is_available(self) -> bool:
-        return shutil.which("claude") is not None
-
-    def call(self, call: AgentCall) -> AgentResult:
-        model = call.model or self.model
-        if not self.is_available():
-            return _error_result(self, model, "claude CLI not found on PATH")
-        if not model:
-            return _error_result(self, None, NO_MODEL_ERROR)
-
-        prompt = call.prompt
-        use_stdin = len(prompt.encode("utf-8")) > CLAUDE_STDIN_PROMPT_BYTES
-        cmd = ["claude", "-p"]
-        if not use_stdin:
-            cmd.append(prompt)
-        cmd.extend(["--output-format", "json", "--model", model])
-        effort = call.reasoning_effort or self.reasoning_effort
-        if effort and claude_supports_effort():
-            cmd.extend(["--effort", effort])
-        # Tool access is explicit: `--tools ""` disables every built-in tool
-        # (the CLI documents "" as "disable all tools"); a list is forwarded
-        # comma-joined. `--max-turns` only when this CLI build advertises it.
-        if claude_supports_flag("--tools"):
-            cmd.extend(["--tools", ",".join(call.tools) if call.tools else ""])
-        elif call.tools is None:
-            # WP3: this CLI build cannot disable tools; running the prompt
-            # with tools would be AUDIT H4. Refuse instead of pretending.
-            return _error_result(
-                self, model,
-                "claude CLI build lacks --tools; cannot guarantee a no-tools call "
-                "(upgrade claude, or set allow_degrade = [\"no_tools\"] on the provider)",
-            )
-        effective_max_turns = call.max_turns
-        if effective_max_turns is not None and call.schema is not None and effective_max_turns < 2:
-            # Native `--json-schema` consumes one turn for the structured-output
-            # tool call itself (BUG-MYTHOS-001); keep a minimum of 2 turns while
-            # `--tools ""` still enforces zero external tool execution.
-            effective_max_turns = 2
-        if effective_max_turns is not None and claude_supports_flag("--max-turns"):
-            cmd.extend(["--max-turns", str(effective_max_turns)])
-        if call.system_prompt:
-            cmd.extend(["--system-prompt", call.system_prompt])
-        if call.schema:
-            cmd.extend(["--json-schema", json.dumps(call.schema)])
-
-        start = time.monotonic()
-        try:
-            with tempfile.TemporaryDirectory(prefix="blitz-claude-") as td:
-                run_kwargs: dict = {
-                    "capture_output": True,
-                    "text": True,
-                    "timeout": call.timeout_s,
-                    "cwd": str(_scratch_cwd(call, Path(td))),
-                }
-                if use_stdin:
-                    run_kwargs["input"] = prompt
-                else:
-                    run_kwargs["stdin"] = subprocess.DEVNULL
-                proc = subprocess.run(cmd, **run_kwargs)
-        except subprocess.TimeoutExpired:
-            return _error_result(
-                self, model, f"claude timed out after {call.timeout_s}s",
-                elapsed_s=time.monotonic() - start,
-            )
-        except Exception as exc:
-            return _error_result(
-                self, model, f"claude subprocess exception: {exc!r}",
-                elapsed_s=time.monotonic() - start,
-            )
-        elapsed = time.monotonic() - start
-        envelope = parse_json_loose(proc.stdout)
-        text = proc.stdout.strip()
-        parsed = None
-        cost = None
-        in_tok = 0
-        out_tok = 0
-        if envelope:
-            raw_cost = envelope.get("total_cost_usd")
-            cost = float(raw_cost) if isinstance(raw_cost, (int, float)) else None
-            usage = envelope.get("usage", {}) or {}
-            # WP4: the envelope splits input into fresh + cache_creation +
-            # cache_read; metrics.py summed only the first and reported
-            # 3-15 input tokens per round (AUDIT, metrics). Count all three.
-            cache_create = int(usage.get("cache_creation_input_tokens", 0) or 0)
-            cache_read = int(usage.get("cache_read_input_tokens", 0) or 0)
-            in_tok = int(usage.get("input_tokens", 0) or 0) + cache_create + cache_read
-            out_tok = int(usage.get("output_tokens", 0) or 0)
-            if isinstance(envelope.get("structured_output"), dict):
-                parsed = envelope["structured_output"]
-                text = json.dumps(parsed)
-            elif isinstance(envelope.get("result"), dict):
-                parsed = envelope["result"]
-                text = json.dumps(parsed)
-            elif isinstance(envelope.get("result"), str):
-                text = envelope["result"]
-                parsed = parse_json_loose(text)
-        if parsed is None:
-            parsed = parse_json_loose(text)
-        # The JSON envelope flags failures (max turns, refusals, API errors)
-        # with `is_error: true` even when the process exits 0.
-        is_error = bool(envelope.get("is_error")) if envelope else False
-        if is_error:
-            parsed = None
-        validation_errors = validate_json_schema(parsed, call.schema)
-        error = None
-        if proc.returncode != 0:
-            # The CLI exits 1 with an EMPTY stderr and the reason in the JSON
-            # envelope's `result` (live 2026-11-11: "Failed to authenticate:
-            # OAuth session expired"); without this the error read "claude exit 1: ".
-            detail = (proc.stderr or "").strip()
-            if not detail and envelope and isinstance(envelope.get("result"), str):
-                detail = envelope["result"]
-            error = f"claude exit {proc.returncode}: {detail[:500]}"
-        elif is_error:
-            detail = envelope.get("result") if isinstance(envelope.get("result"), str) else ""
-            error = f"claude is_error: {detail[:500] or envelope.get('subtype') or 'unspecified'}"
-        elif validation_errors:
-            error = "; ".join(validation_errors[:3])
-        return AgentResult(
-            backend_id=self.backend_id, adapter_kind=self.adapter_kind,
-            model=model, text=text, raw_stdout=proc.stdout, parsed=parsed,
-            elapsed_s=elapsed,
-            errored=proc.returncode != 0 or is_error or bool(validation_errors),
-            error=error, cost_usd=cost, input_tokens=in_tok,
-            output_tokens=out_tok, validation_errors=validation_errors,
-            cost_policy=COST_REPORTED if isinstance(cost, (int, float)) else COST_UNKNOWN,
-            schema_mode=SCHEMA_NATIVE if call.schema else "",
-            metadata={"effort": effort, "prompt_via": "stdin" if use_stdin else "argv",
-                      "tools": list(call.tools or []), "max_turns": call.max_turns,
-                      "cache_creation_input_tokens": (
-                          int((envelope or {}).get("usage", {}).get("cache_creation_input_tokens", 0) or 0)),
-                      "cache_read_input_tokens": (
-                          int((envelope or {}).get("usage", {}).get("cache_read_input_tokens", 0) or 0))},
-        )
 
 
 # ---------------------------------------------------------------------------

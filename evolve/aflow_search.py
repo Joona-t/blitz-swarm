@@ -49,7 +49,7 @@ class RoleKind(Enum):
 class Node:
     id: str
     kind: RoleKind
-    cli: str = "claude"      # provider id only ([backend.providers]); model comes from role tiers
+    cli: str = "codex"       # provider id only ([backend.providers]); model comes from role tiers
 
 
 @dataclass(frozen=True)

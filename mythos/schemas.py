@@ -1,6 +1,6 @@
 """Mythos Swarm — JSON schemas for structured agent output.
 
-Passed to `claude -p --json-schema <schema>` to enforce shape.
+Passed to native-schema adapters or client-side validator to enforce shape.
 Matches the schema discipline of agents.py::AGENT_OUTPUT_SCHEMA.
 """
 

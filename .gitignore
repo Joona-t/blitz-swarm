@@ -26,3 +26,7 @@ scratch/
 tmp/
 .venv*/
 venv*/
+
+# Private local-only config overrides (never committed)
+blitz.local.toml
+mythos.local.toml

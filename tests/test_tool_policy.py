@@ -7,15 +7,12 @@ a test failure, not a silent change of blast radius.
 
 from __future__ import annotations
 
-import json
 import subprocess
 from pathlib import Path
 
-import pytest
-
 from backends import AgentCall
 from backends.adapters import cli as cli_adapters
-from backends.adapters.cli import ClaudeCLIBackend, CodexLocalBackend
+from backends.adapters.cli import CodexLocalBackend
 from backends.adapters.ollama import OllamaHTTPBackend
 from backends.adapters.openai_http import OpenAIHTTPBackend
 
@@ -63,42 +60,6 @@ def test_codex_refuses_full_access(monkeypatch):
         AgentCall(role="r", prompt="p", tools=["shell"], sandbox="danger-full-access"))
     assert spawned == []
     assert result.errored and "danger-full-access" in result.error
-
-
-def _claude_argv(monkeypatch, call: AgentCall, help_text: str) -> list[str] | None:
-    seen = {}
-    monkeypatch.setattr(cli_adapters.shutil, "which", lambda name: "/usr/bin/claude")
-    cli_adapters.reset_claude_probe_cache()
-
-    def fake_run(cmd, **kw):
-        if cmd[:2] == ["claude", "--help"]:
-            return subprocess.CompletedProcess(cmd, 0, stdout=help_text, stderr="")
-        seen["cmd"] = cmd
-        env = {"result": {"a": "x"}, "total_cost_usd": 0.01, "usage": {"input_tokens": 1, "output_tokens": 1}}
-        return subprocess.CompletedProcess(cmd, 0, stdout=json.dumps(env), stderr="")
-
-    monkeypatch.setattr(cli_adapters.subprocess, "run", fake_run)
-    seen["result"] = ClaudeCLIBackend(model="sonnet").call(call)
-    cli_adapters.reset_claude_probe_cache()
-    return seen
-
-
-def test_claude_no_tools_sends_empty_tools_flag(monkeypatch):
-    seen = _claude_argv(monkeypatch, AgentCall(role="r", prompt="p", tools=None), "--tools --max-turns")
-    cmd = seen["cmd"]
-    assert cmd[cmd.index("--tools") + 1] == ""
-
-
-def test_claude_allowlist_is_comma_joined(monkeypatch):
-    seen = _claude_argv(monkeypatch, AgentCall(role="r", prompt="p", tools=["WebSearch", "WebFetch"]), "--tools")
-    cmd = seen["cmd"]
-    assert cmd[cmd.index("--tools") + 1] == "WebSearch,WebFetch"
-
-
-def test_claude_refuses_no_tools_when_build_lacks_flag(monkeypatch):
-    seen = _claude_argv(monkeypatch, AgentCall(role="r", prompt="p", tools=None), "no such flag here")
-    assert "cmd" not in seen, "must not spawn a tool-enabled claude for a no-tools call"
-    assert seen["result"].errored and "--tools" in seen["result"].error
 
 
 def test_http_adapters_refuse_tool_requests():

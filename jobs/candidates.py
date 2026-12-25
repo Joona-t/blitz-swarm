@@ -29,7 +29,7 @@ DRY-RUN CONTRACT (critical for testing):
     across processes, OSes and Python builds.
 
 LIVE CONTRACT (fail-soft):
-    One ``claude -p`` subprocess over a single extraction prompt covering
+    One local CLI subprocess over a single extraction prompt covering
     every readable report. On ANY failure — unknown backend, timeout,
     nonzero exit, unparseable output, nothing valid after validation —
     print ONE warning line and return ``[]`` so the caller falls back to
@@ -148,13 +148,13 @@ def extract_candidates(
     top_n: int,
     *,
     dry_run: bool = False,
-    backend: str = "claude",
+    backend: str = "codex",
     timeout_s: int = DEFAULT_TIMEOUT_S,
 ) -> list[dict[str, Any]]:
     """Extract a ranked candidate slate from research markdown reports.
 
     Dry-run returns deterministic fakes (no subprocess, no file reads —
-    see module docstring). Live mode makes one ``claude -p`` call over all
+    see module docstring). Live mode makes one local CLI call over all
     readable reports and parses/validates the JSON reply. On any live
     failure this returns ``[]`` after one warning line — never raises.
 
@@ -237,7 +237,7 @@ def _dry_run_candidates(paths: list[str], top_n: int) -> list[dict[str, Any]]:
 
 
 # ---------------------------------------------------------------------------
-# Live path — one claude -p call, lenient parse, strict validation
+# Live path — one CLI call, lenient parse, strict validation
 # ---------------------------------------------------------------------------
 
 
@@ -254,7 +254,10 @@ def _live_candidates(
         _warn("candidate extraction: no readable research md files; returning []")
         return []
     prompt = _build_prompt(docs)
-    argv = [backend, "-p", prompt, *argv_tail]
+    if backend == "codex":
+        argv = ["codex", "exec", *argv_tail, prompt]
+    else:
+        argv = [backend, "-p", prompt, *argv_tail]
     try:
         proc = subprocess.run(  # noqa: PLW1510  (we inspect returncode below)
             argv, capture_output=True, text=True, timeout=timeout_s,
@@ -297,17 +300,21 @@ def _extraction_model(backend: str) -> str:
 
 
 def _build_argv_tail(backend: str) -> list[str] | None:
-    """Flags appended after ``[backend, '-p', prompt]``; None if unsupported.
+    """Flags for supported extraction CLIs (`codex`, `gemini`); None if unsupported.
 
-    Only the ``claude`` CLI is wired (text-out, default-tier model, all tools
-    disabled — pure extraction, the model must not touch the repo). Unknown
-    backends are a fail-soft ``[]`` upstream, not an exception.
+    Unknown backends are a fail-soft ``[]`` upstream, not an exception.
     """
-    if backend == "claude":
+    if backend == "codex":
         return [
-            "--output-format", "text",
+            "--skip-git-repo-check",
+            "--sandbox", "read-only",
+            "-c", 'approval_policy="never"',
             "--model", _extraction_model(backend),
-            "--disallowedTools", _CLI_DISALLOWED_TOOLS,
+        ]
+    if backend == "gemini":
+        return [
+            "-m", _extraction_model(backend),
+            "--output-format", "text",
         ]
     return None
 

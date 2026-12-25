@@ -30,7 +30,7 @@ def run_preflight(cfg, *, blitz_cfg=None, which=shutil.which, disk_usage=shutil.
     roles = ["researcher"]
     if cfg.arm in ("B2",):
         roles.append("judge")
-    if cfg.arm == "S":
+    if cfg.arm in ("S", "SYNC"):
         roles += ["critic", "quality_judge", "synthesizer", "judge"]
     seen: set[str] = set()
     for role in roles:
@@ -49,7 +49,7 @@ def run_preflight(cfg, *, blitz_cfg=None, which=shutil.which, disk_usage=shutil.
             continue
         inner = getattr(backend, "inner", backend)
         command = getattr(inner, "command", None)
-        binary = command[0] if command else {"codex_cli": "codex", "claude_cli": "claude",
+        binary = command[0] if command else {"codex_cli": "codex",
                                              "gemini_cli": "gemini"}.get(getattr(inner, "adapter_kind", ""))
         if binary and which(binary) is None:
             problems.append(f"provider {pid!r} needs `{binary}` on PATH (role {role})")
@@ -63,10 +63,10 @@ def run_preflight(cfg, *, blitz_cfg=None, which=shutil.which, disk_usage=shutil.
         except ValueError as exc:
             problems.append(str(exc))
 
-    if cfg.arm == "B1" and cfg.budget_from and not (Path(cfg.budget_from) / "results.jsonl").exists():
+    if cfg.arm in ("B1", "B1G") and cfg.budget_from and not (Path(cfg.budget_from) / "results.jsonl").exists():
         problems.append(f"--budget-from {cfg.budget_from}: no results.jsonl there")
-    if cfg.arm == "B1" and not cfg.budget_from and not cfg.output_token_budget:
-        problems.append("arm B1 has no budget: pass --budget-from <S run dir> or --output-token-budget N "
+    if cfg.arm in ("B1", "B1G") and not cfg.budget_from and not cfg.output_token_budget:
+        problems.append(f"arm {cfg.arm} has no budget: pass --budget-from <S run dir> or --output-token-budget N "
                         "(without one it stops after 3 calls and is not compute-matched)")
 
     if cfg.citations in ("live", "offline"):

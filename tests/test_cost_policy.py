@@ -11,9 +11,9 @@ import json
 import subprocess
 from pathlib import Path
 
-from backends import AgentCall, COST_REPORTED, COST_UNKNOWN
+from backends import AgentCall, COST_UNKNOWN
 from backends.adapters import cli as cli_adapters
-from backends.adapters.cli import ClaudeCLIBackend, CodexLocalBackend, GeminiCLIBackend, _codex_error_message, _codex_usage
+from backends.adapters.cli import CodexLocalBackend, GeminiCLIBackend, _codex_error_message, _codex_usage
 
 
 def test_codex_usage_sums_jsonl_events():
@@ -40,36 +40,6 @@ def test_codex_result_carries_tokens_and_unknown_cost(monkeypatch):
     assert (r.input_tokens, r.output_tokens) == (7, 3)
     assert r.cost_usd is None and r.cost_policy == COST_UNKNOWN
     assert r.metadata["cached_input_tokens"] == 2
-
-
-def _claude(monkeypatch, envelope: dict):
-    monkeypatch.setattr(cli_adapters.shutil, "which", lambda name: "/usr/bin/claude")
-    cli_adapters.reset_claude_probe_cache()
-
-    def fake_run(cmd, **kw):
-        if cmd[:2] == ["claude", "--help"]:
-            return subprocess.CompletedProcess(cmd, 0, stdout="--tools", stderr="")
-        return subprocess.CompletedProcess(cmd, 0, stdout=json.dumps(envelope), stderr="")
-
-    monkeypatch.setattr(cli_adapters.subprocess, "run", fake_run)
-    r = ClaudeCLIBackend(model="m").call(AgentCall(role="r", prompt="p"))
-    cli_adapters.reset_claude_probe_cache()
-    return r
-
-
-def test_claude_counts_cache_tokens_as_input_and_reports_cost(monkeypatch):
-    r = _claude(monkeypatch, {
-        "result": {"a": 1}, "total_cost_usd": 0.0123,
-        "usage": {"input_tokens": 5, "cache_creation_input_tokens": 3000, "cache_read_input_tokens": 12000, "output_tokens": 40},
-    })
-    assert r.input_tokens == 15005 and r.output_tokens == 40
-    assert r.cost_usd == 0.0123 and r.cost_policy == COST_REPORTED
-    assert r.metadata["cache_read_input_tokens"] == 12000
-
-
-def test_claude_without_cost_field_is_unknown_not_zero(monkeypatch):
-    r = _claude(monkeypatch, {"result": {"a": 1}, "usage": {"input_tokens": 5, "output_tokens": 1}})
-    assert r.cost_usd is None and r.cost_policy == COST_UNKNOWN
 
 
 def test_gemini_envelope_tokens_and_unknown_cost(monkeypatch):
@@ -112,21 +82,3 @@ def test_codex_error_message_comes_from_jsonl_when_stderr_is_empty(monkeypatch):
                         lambda cmd, **kw: subprocess.CompletedProcess(cmd, 1, stdout=stream, stderr=""))
     r = CodexLocalBackend(model="x").call(AgentCall(role="r", prompt="p", tools=[]))
     assert r.errored and "not supported" in r.error
-
-
-def test_claude_nonzero_exit_reports_the_envelope_reason(monkeypatch):
-    """Live 2026-11-11: exit 1, empty stderr, reason only in the envelope."""
-    env = {"is_error": True, "result": "Failed to authenticate: OAuth session expired and could not be refreshed",
-           "total_cost_usd": 0, "usage": {}}
-    monkeypatch.setattr(cli_adapters.shutil, "which", lambda name: "/usr/bin/claude")
-    cli_adapters.reset_claude_probe_cache()
-
-    def fake_run(cmd, **kw):
-        if cmd[:2] == ["claude", "--help"]:
-            return subprocess.CompletedProcess(cmd, 0, stdout="--tools", stderr="")
-        return subprocess.CompletedProcess(cmd, 1, stdout=json.dumps(env), stderr="")
-
-    monkeypatch.setattr(cli_adapters.subprocess, "run", fake_run)
-    r = ClaudeCLIBackend(model="m").call(AgentCall(role="r", prompt="p"))
-    cli_adapters.reset_claude_probe_cache()
-    assert r.errored and "OAuth session expired" in r.error

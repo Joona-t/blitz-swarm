@@ -7,12 +7,13 @@ name = "blitz-swarm"
 version = "0.6.0"
 description = "Parallel multi-agent swarm architecture for collective AI intelligence"
 readme = "README.md"
-license = "MIT"
+license = "LicenseRef-MITNC-1.0"
+license-files = ["LICENSE"]
 requires-python = ">=3.12"
 authors = [{ name = "Joona", email = "joona@darkfire.dev" }]
 # Core runs on the standard library only (tomllib, sqlite3+FTS5, asyncio,
-# subprocess). LLM calls go through the user's own CLI (claude / codex /
-# gemini / ollama) as a subprocess — no SDK, no API key, no paid API.
+# subprocess). LLM calls go through the user's own CLI (codex / gemini /
+# ollama / openai_http / acp / generic_cli) — no SDK, no API key, no paid API.
 dependencies = []
 
 [project.optional-dependencies]
@@ -45,7 +46,6 @@ py-modules = [
 packages = [
     "backends", "backends.adapters",
     "bench",
-    "contrib", "contrib.managed_agents",
     "evolve",
     "gmemory",
     "grounding",

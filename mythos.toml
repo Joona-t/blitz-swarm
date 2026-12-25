@@ -4,15 +4,12 @@
 
 [models]
 # Provider used by --mode mythos unless --backend / BLITZ_BACKEND is given.
-# "claude" puts the planner + verifier on Fable 5.1 (deep tier below);
-# set to "" to follow blitz.toml [backend] default (codex).
-backend = "claude"
+# Empty string follows blitz.toml [backend] default.
+backend = ""
 # Role -> TIER (not model names). Tiers resolve through the active backend's
 # [backend.providers.<id>.tiers] table in blitz.toml via
 # backends.models.resolve_model(role, backend_id, cfg).
 #
-# On the claude backend: deep = "fable" (Fable 5.1, effort "max") — this is
-# the Mythos planner + verifier. fast = "haiku" for cheap parallel executors.
 # Switch backends with --backend / BLITZ_BACKEND; the tiers follow.
 # Override per role with BLITZ_MODEL_PLANNER / _EXECUTOR / _VERIFIER.
 planner_model = "deep"

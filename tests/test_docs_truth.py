@@ -9,7 +9,7 @@ from pathlib import Path
 
 import backends
 from backends.adapters.acp import ACPBackend
-from backends.adapters.cli import ClaudeCLIBackend, CodexLocalBackend, GeminiCLIBackend
+from backends.adapters.cli import CodexLocalBackend, GeminiCLIBackend
 from backends.adapters.generic_cli import GenericCLIBackend
 from backends.adapters.ollama import OllamaHTTPBackend
 from backends.adapters.openai_http import OpenAIHTTPBackend
@@ -18,7 +18,6 @@ README = Path(__file__).resolve().parents[1] / "README.md"
 
 DECLARED = {
     "acp": ACPBackend(command=["x"]).capabilities,
-    "claude_cli": ClaudeCLIBackend().capabilities,
     "codex_cli": CodexLocalBackend().capabilities,
     "gemini_cli": GeminiCLIBackend().capabilities,
     "generic_cli": GenericCLIBackend(command=["x", "{prompt_file}"]).capabilities,

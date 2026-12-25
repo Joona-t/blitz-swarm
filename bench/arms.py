@@ -3,12 +3,14 @@
 Every arm is an async function with the runner's `swarm_fn` signature and
 returns `(report_path, rounds, record)`:
 
-  S   the swarm as shipped (orchestrator.run_swarm), untouched
-  B0  one researcher call
-  B1  one agent revising its own work: draft -> critique -> revise, repeated
-      until its cumulative OUTPUT tokens reach the budget (min 3, max 9 calls)
-  B2  N independent drafts; a judge from another family picks one
-  B3  N independent drafts; one merge call that must keep every distinct claim
+  S     the swarm as shipped (orchestrator.run_swarm), untouched
+  SYNC  v0.6 Agentic Synchronisation live no-waves swarm (sync.engine.run_sync_swarm)
+  B0    one researcher call
+  B1    one agent revising its own work: draft -> critique -> revise, repeated
+        until its cumulative OUTPUT tokens reach the budget (min 3, max 9 calls)
+  B1G   grounded B1: read-only EvidenceStore retrieval + draft -> critique -> revise
+  B2    N independent drafts; a judge from another family picks one
+  B3    N independent drafts; one merge call that must keep every distinct claim
 
 Fairness rules (docs/audit/2026-11-11/PHASE1-RESEARCH.md §2):
 - every generation call in B0-B3 uses role "researcher", the swarm's own
@@ -30,7 +32,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-ARMS = ("S", "B0", "B1", "B1G", "B2", "B3")
+ARMS = ("S", "SYNC", "B0", "B1", "B1G", "B2", "B3")
 B1_MIN_CALLS, B1_MAX_CALLS = 3, 9
 
 REPORT_TASK = (
@@ -355,12 +357,37 @@ _SYNC = {"B0": run_b0, "B1": run_b1, "B1G": run_b1g, "B2": run_b2, "B3": run_b3}
 
 
 def make_arm(name: str, ctx: ArmContext | None):
-    """The `swarm_fn` for arm `name`. "S" returns run_swarm itself."""
+    """The `swarm_fn` for arm `name`. "S" returns run_swarm itself; "SYNC" wraps
+    v0.6 `run_sync_swarm` and returns the saved markdown Path."""
     if name not in ARMS:
         raise ValueError(f"unknown arm {name!r}; choose from {', '.join(ARMS)}")
     if name == "S":
         from orchestrator import run_swarm
         return run_swarm
+    if name == "SYNC":
+        async def arm_sync(
+            topic: str,
+            *,
+            max_rounds: int = 3,
+            use_redis: bool = False,
+            backend_id: str | None = None,
+            **_ignored,
+        ):
+            from sync.engine import run_sync_swarm
+            extra = {}
+            if ctx is not None and ctx.grounding_fetch is not None:
+                extra["grounding_fetch"] = ctx.grounding_fetch
+            summary = await run_sync_swarm(
+                topic,
+                max_cycles=max_rounds,
+                use_redis=use_redis,
+                backend_id=backend_id or (ctx.backend_id if ctx is not None else None),
+                **extra,
+            )
+            return summary.filepath
+
+        arm_sync.__name__ = "arm_SYNC"
+        return arm_sync
     if ctx is None:
         raise ValueError(f"arm {name} needs an ArmContext")
     body = _SYNC[name]

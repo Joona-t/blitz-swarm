@@ -1,0 +1,945 @@
+{
+ "arxiv:3:database write-ahead log checkpointing durability": [
+  {
+   "authors": [
+    "Jialing Pei",
+    "Vitaly Shmatikov"
+   ],
+   "excerpt": "Modern databases and data-warehousing systems separate query processing and durable storage. Storage systems have idiosyncratic bugs and security vulnerabilities, thus attacks that compromise only storage are a realistic threat. In this paper, we show that encryption alone is not sufficient to protect databases from compromised storage. Using MongoDB WiredTiger as a concrete example, we demonstrate that sizes of encrypted writes to a durable write-ahead log can reveal sensitive information about the inputs and activities of MongoDB applications. We then design, implement, and evaluate BigFoot, a WAL modification that mitigates size leakage.",
+   "ident": "2111.09374",
+   "kind": "arxiv",
+   "provider": "arxiv",
+   "title": "BigFoot: Exploiting and Mitigating Leakage in Encrypted Write-Ahead Logs",
+   "url": "https://arxiv.org/abs/2111.09374",
+   "verified_status": "verified",
+   "year": 2021
+  },
+  {
+   "authors": [
+    "Jophin John",
+    "Michael Gerndt"
+   ],
+   "excerpt": "Dynamic resource management opens up numerous opportunities in High Performance Computing. It improves the system-level services as well as application performance. Checkpointing can also be deemed as a system-level service and can reap the benefits offered by dynamism. A checkpointing system can have better resource availability by integrating with a malleable resource management system. In addition to fault tolerance, the checkpointing system can cater to the data redistribution demand of malleable applications during resource change. Therefore, we propose iCheck, an adaptive application-level checkpoint management system that can efficiently utilize the system and application level dynamism to provide better checkpointing and data redistribution services to applications.",
+   "ident": "2211.04305",
+   "kind": "arxiv",
+   "provider": "arxiv",
+   "title": "Designing an Adaptive Application-Level Checkpoint Management System for Malleable MPI Applications",
+   "url": "https://arxiv.org/abs/2211.04305",
+   "verified_status": "verified",
+   "year": 2022
+  },
+  {
+   "authors": [
+    "Ali Karami",
+    "Ahmad Baraani-Dastjerdi"
+   ],
+   "excerpt": "Disconnection of mobile clients from server, in an unclear time and for an unknown duration, due to mobility of mobile clients, is the most important challenges for concurrency control in mobile database with client-server model. Applying pessimistic common classic methods of concurrency control (like 2pl) in mobile database leads to long duration blocking and increasing waiting time of transactions. Because of high rate of aborting transactions, optimistic methods aren`t appropriate in mobile database. In this article, OPCOT concurrency control algorithm is introduced based on optimistic concurrency control method. Reducing communications between mobile client and server, decreasing blocking rate and deadlock of transactions, and increasing concurrency degree are the most important motivation of using optimistic method as the basis method of OPCOT algorithm. To reduce abortion rate of transactions, in execution time of transactions` operators a timestamp is assigned to them. In other to checking commitment ordering property of scheduler, the assigned timestamp is used in server on time of commitment. In this article, serializability of OPCOT algorithm scheduler has been proved by using serializability graph. Results of evaluating simulation show that OPCOT algorithm decreases abortion rate and waiting time of transactions in compare to 2pl and optimistic algorithms.",
+   "ident": "1112.2155",
+   "kind": "arxiv",
+   "provider": "arxiv",
+   "title": "A Concurrency Control Method Based on Commitment Ordering in Mobile Databases",
+   "url": "https://arxiv.org/abs/1112.2155",
+   "verified_status": "verified",
+   "year": 2011
+  }
+ ],
+ "arxiv:3:explain sqlite mode authoritative source store html": [
+  {
+   "authors": [
+    "Aishwarya Nair",
+    "Lee Braine"
+   ],
+   "excerpt": "In this paper we explore opportunities for the post-trade industry to standardize and simplify in order to significantly increase efficiency and reduce costs. We start by summarizing relevant industry problems (inconsistent processes, inconsistent data and duplicated data) and then present the corresponding potential industry solutions (process standardization, data standardization and authoritative data stores). This includes transitioning to the International Swaps and Derivatives Association Common Domain Model (CDM) as a standard set of digital representations for the business events and processes throughout the life cycle of a trade. We then explore how financial market infrastructures could operate authoritative data stores that make CDM business events available to broker-dealers, considering both traditional centralized models and potential decentralized models. For both types of model, there are many possible adoption scenarios (depending on each broker-dealer's degree of integration with the authoritative data store and usage of the CDM), and we identify some of the key scenarios.",
+   "ident": "2007.06507",
+   "kind": "arxiv",
+   "provider": "arxiv",
+   "title": "Industry Adoption Scenarios for Authoritative Data Stores using the ISDA Common Domain Model",
+   "url": "https://arxiv.org/abs/2007.06507",
+   "verified_status": "verified",
+   "year": 2020
+  },
+  {
+   "authors": [
+    "Vikram A. Bakshi",
+    "Aishwarya Nair",
+    "Lee Braine"
+   ],
+   "excerpt": "In this paper, we present a summary of the design and implementation of a simulation of post-trade services for interest rate swaps, from execution to maturity. We use an authoritative data store (ADS) and the International Swaps and Derivatives Association (ISDA) Common Domain Model (CDM) to simulate a potential future architecture. We start by providing a brief overview of the CDM and the lifecycle of an interest rate swap. We then compare our simulated future state architecture with a typical current state architecture. Next, we present the key requirements of the simulated system, several suitable design patterns, and a summary of the implementation. The simulation uses the CDM to address the industry problems of inconsistent processes and inconsistent data, and an authoritative data store to address the industry problem of duplicated data.",
+   "ident": "2110.02571",
+   "kind": "arxiv",
+   "provider": "arxiv",
+   "title": "Simulation of Derivatives Post-Trade Services using an Authoritative Data Store and the ISDA Common Domain Model",
+   "url": "https://arxiv.org/abs/2110.02571",
+   "verified_status": "verified",
+   "year": 2021
+  },
+  {
+   "authors": [
+    "Yuzhe Tang",
+    "Ju Chen",
+    "Kai Li",
+    "Jianliang Xu",
+    "Qi Zhang"
+   ],
+   "excerpt": "Authenticated data storage on an untrusted platform is an important computing paradigm for cloud applications ranging from big-data outsourcing, to cryptocurrency and certificate transparency log. These modern applications increasingly feature update-intensive workloads, whereas existing authenticated data structures (ADSs) designed with in-place updates are inefficient to handle such workloads. In this paper, we address this issue and propose a novel authenticated log-structured merge tree (eLSM) based key-value store by leveraging Intel SGX enclaves. We present a system design that runs the code of eLSM store inside enclave. To circumvent the limited enclave memory (128 MB with the latest Intel CPUs), we propose to place the memory buffer of the eLSM store outside the enclave and protect the buffer using a new authenticated data structure by digesting individual LSM-tree levels. We design protocols to support query authentication in data integrity, completeness (under range queries), and freshness. The proof in our protocol is made small by including only the Merkle proofs at selective levels. We implement eLSM on top of Google LevelDB and Facebook RocksDB with minimal code change and performance interference. We evaluate the performance of eLSM under the YCSB workload benchmark and show a performance advantage of up to 4.5X speedup.",
+   "ident": "1904.12068",
+   "kind": "arxiv",
+   "provider": "arxiv",
+   "title": "Authenticated Key-Value Stores with Hardware Enclaves",
+   "url": "https://arxiv.org/abs/1904.12068",
+   "verified_status": "verified",
+   "year": 2019
+  }
+ ],
+ "arxiv:3:explain sqlite mode commit-frame semantics cumulative checksum": [
+  {
+   "authors": [
+    "Timo Breuer"
+   ],
+   "excerpt": "This work introduces scrydb, a Python library that enables lexical, semantic, and hybrid search within SQLite. For lexical search, scrydb leverages SQLite's full-text search extension FTS5. Semantic search builds on sqlite-vec, a SQLite extension for vector search. Furthermore, the library allows users to rerank and fuse retrieval results to combine both lexical and semantic approaches, providing a lightweight solution for downstream tasks in information retrieval (IR) or agentic search. We evaluate scrydb on various IR benchmark datasets and demonstrate its effectiveness in text retrieval based on keyword matching, semantic similarity, and rank fusion. In addition, we provide insights into query latency and the trade-off between efficiency and effectiveness. scrydb is available under the MIT license.",
+   "ident": "2608.24060",
+   "kind": "arxiv",
+   "provider": "arxiv",
+   "title": "SQLite is Enough. Lexical, Semantic, and Hybrid Search with scrydb",
+   "url": "https://arxiv.org/abs/2608.24060",
+   "verified_status": "verified",
+   "year": 2026
+  },
+  {
+   "authors": [
+    "Sanjeev Kumar Verma"
+   ],
+   "excerpt": "Cumulative observables often exhibit saturation in systems involving propagation or spreading with local dissipation. This work shows that bounded cumulative response follows directly from local linear relaxation. Linear cumulative observables accumulated over the lifetime of a relaxing signal are limited by a scale set by the relaxation time, independent of geometry, dimensionality, or microscopic transport dynamics. When relaxation is mapped to space through transport or spreading, this temporal bound yields a corresponding spatial saturation scale determined by the transport law. The result shows that cumulative saturation follows directly from exponential local relaxation and does not depend on the specific transport mechanism.",
+   "ident": "2601.16157",
+   "kind": "arxiv",
+   "provider": "arxiv",
+   "title": "Bounded cumulative observables from local linear relaxation",
+   "url": "https://arxiv.org/abs/2601.16157",
+   "verified_status": "verified",
+   "year": 2026
+  },
+  {
+   "authors": [
+    "Rob Seaman",
+    "William Pence",
+    "Arnold Rots"
+   ],
+   "excerpt": "The checksum keywords described here provide an integrity check on the information contained in FITS HDUs. (Header and Data Units are the basic components of FITS files, consisting of header keyword records followed by optional associated data records). The CHECKSUM keyword is defined to have a value that forces the 32-bit 1's complement checksum accumulated over all the 2880-byte FITS logical records in the HDU to equal negative 0. (Note that 1's complement arithmetic has both positive and negative zero elements). Verifying that the accumulated checksum is still equal to -0 provides a fast and fairly reliable way to determine that the HDU has not been modified by subsequent data processing operations or corrupted while copying or storing the file on physical media.",
+   "ident": "1201.1345",
+   "kind": "arxiv",
+   "provider": "arxiv",
+   "title": "FITS Checksum Proposal",
+   "url": "https://arxiv.org/abs/1201.1345",
+   "verified_status": "verified",
+   "year": 2012
+  }
+ ],
+ "arxiv:3:explain sqlite mode durability semantics synchronous normal": [
+  {
+   "authors": [
+    "Hiroshi Fujisaki",
+    "Lintao Bu",
+    "John E. Straub"
+   ],
+   "excerpt": "Vibrational energy relaxation (VER) of a selected mode in cytochrome c (hemeprotein) in vacuum is studied using two theoretical approaches: One is the equilibrium simulation approach with quantum correction factors, and the other is the reduced model approach which describes the protein as an ensemble of normal modes coupled with nonlinear coupling elements. Both methods result in estimates of VER time (sub ps) for a CD stretching mode in the protein at room temperature, that are in accord with the experimental data of Romesberg's group. The applicability of the two methods is examined through a discussion of the validity of Fermi's golden rule on which the two methods are based.",
+   "ident": "http://arxiv.org/abs/q-bio/0408023v2",
+   "kind": "arxiv",
+   "provider": "arxiv",
+   "title": "Probing vibrational energy relaxation in proteins using normal modes",
+   "url": "https://arxiv.org/abs/http://arxiv.org/abs/q-bio/0408023v2",
+   "verified_status": "verified",
+   "year": 2004
+  },
+  {
+   "authors": [
+    "Timo Breuer"
+   ],
+   "excerpt": "This work introduces scrydb, a Python library that enables lexical, semantic, and hybrid search within SQLite. For lexical search, scrydb leverages SQLite's full-text search extension FTS5. Semantic search builds on sqlite-vec, a SQLite extension for vector search. Furthermore, the library allows users to rerank and fuse retrieval results to combine both lexical and semantic approaches, providing a lightweight solution for downstream tasks in information retrieval (IR) or agentic search. We evaluate scrydb on various IR benchmark datasets and demonstrate its effectiveness in text retrieval based on keyword matching, semantic similarity, and rank fusion. In addition, we provide insights into query latency and the trade-off between efficiency and effectiveness. scrydb is available under the MIT license.",
+   "ident": "2608.24060",
+   "kind": "arxiv",
+   "provider": "arxiv",
+   "title": "SQLite is Enough. Lexical, Semantic, and Hybrid Search with scrydb",
+   "url": "https://arxiv.org/abs/2608.24060",
+   "verified_status": "verified",
+   "year": 2026
+  },
+  {
+   "authors": [
+    "Srinivas Pinisetty",
+    "Partha S Roop",
+    "Steven Smyth",
+    "Stavros Tripakis",
+    "Reinhard von Hanxleden"
+   ],
+   "excerpt": "Synchronous programming is a paradigm of choice for the design of safety-critical reactive systems. Runtime enforcement is a technique to ensure that the output of a black-box system satisfies some desired properties. This paper deals with the problem of runtime enforcement in the context of synchronous programs. We propose a framework where an enforcer monitors both the inputs and the outputs of a synchronous program and (minimally) edits erroneous inputs/outputs in order to guarantee that a given property holds. We define enforceability conditions, develop an online enforcement algorithm, and prove its correctness. We also report on an implementation of the algorithm on top of the KIELER framework for the SCCharts synchronous language. Experimental results show that enforcement has minimal execution time overhead, which decreases proportionally with larger benchmarks.",
+   "ident": "1612.05030",
+   "kind": "arxiv",
+   "provider": "arxiv",
+   "title": "Runtime enforcement of reactive systems using synchronous enforcers",
+   "url": "https://arxiv.org/abs/1612.05030",
+   "verified_status": "verified",
+   "year": 2016
+  }
+ ],
+ "arxiv:3:explain sqlite mode file format covered header": [
+  {
+   "authors": [
+    "Yue Wang",
+    "Wenhui Chang",
+    "Tongwei Deng",
+    "Yanzhen Zou",
+    "Bing Xie"
+   ],
+   "excerpt": "God Header Files, just like God Classes, pose significant challenges for code comprehension and maintenance. Additionally, they increase the time required for code recompilation. However, existing refactoring methods for God Classes are inappropriate to deal with God Header Files because the code elements in header files are mostly short declaration types, and build dependencies of the entire system should be considered with the aim of improving compilation efficiency. Meanwhile, ensuring acyclic dependencies among the decomposed sub-header files is also crucial in the God Header File decomposition. This paper proposes a multi-view graph clustering based approach for decomposing God Header Files. It first constructs and coarsens the code element graph, then a novel multi-view graph clustering algorithm is applied to identify the clusters and a heuristic algorithm is introduced to address the cyclic dependencies in the clustering results. To evaluate our approach, we built both a synthetic dataset and a real-world God Header Files dataset. The results show that 1) Our approach could achieve 11.5% higher accuracy than existing God Class refactoring methods; 2) Our decomposition results attain better architecture on real-world God Header Files, evidenced by higher modularity and acyclic dependencies; 3) We can reduce 15% to 60% recompilation time for historical commits that require recompiling.",
+   "ident": "2406.16487",
+   "kind": "arxiv",
+   "provider": "arxiv",
+   "title": "Decomposing God Header File via Multi-View Graph Clustering",
+   "url": "https://arxiv.org/abs/2406.16487",
+   "verified_status": "verified",
+   "year": 2024
+  },
+  {
+   "authors": [
+    "Rashid Zaare-Nahandi"
+   ],
+   "excerpt": "A graph $G$ is called well-covered if all maximal independent sets of vertices have the same cardinality. A well-covered graph $G$ is called uniformly well-covered if there is a partition of the set of vertices of $G$ such that each maximal independent set of vertices has exactly one vertex in common with each part in the partition. The problem of determining which graphs is well-covered, was proposed in 1970 by M.D. Plummer. Let $\\cal G$ be the class of graphs with some disjoint maximal cliques covering all vertices. In this paper, some necessary and sufficient conditions are presented to recognize which graphs in the class $\\cal G$ are well-covered or uniformly well-covered. This characterization has a nice algebraic interpretation according to zero-divisor elements of edge ring of graphs which is illustrated in this paper.",
+   "ident": "1009.5242",
+   "kind": "arxiv",
+   "provider": "arxiv",
+   "title": "Well-covered and uniformly well-covered graphs",
+   "url": "https://arxiv.org/abs/1009.5242",
+   "verified_status": "verified",
+   "year": 2010
+  },
+  {
+   "authors": [
+    "Timo Breuer"
+   ],
+   "excerpt": "This work introduces scrydb, a Python library that enables lexical, semantic, and hybrid search within SQLite. For lexical search, scrydb leverages SQLite's full-text search extension FTS5. Semantic search builds on sqlite-vec, a SQLite extension for vector search. Furthermore, the library allows users to rerank and fuse retrieval results to combine both lexical and semantic approaches, providing a lightweight solution for downstream tasks in information retrieval (IR) or agentic search. We evaluate scrydb on various IR benchmark datasets and demonstrate its effectiveness in text retrieval based on keyword matching, semantic similarity, and rank fusion. In addition, we provide insights into query latency and the trade-off between efficiency and effectiveness. scrydb is available under the MIT license.",
+   "ident": "2608.24060",
+   "kind": "arxiv",
+   "provider": "arxiv",
+   "title": "SQLite is Enough. Lexical, Semantic, and Hybrid Search with scrydb",
+   "url": "https://arxiv.org/abs/2608.24060",
+   "verified_status": "verified",
+   "year": 2026
+  }
+ ],
+ "arxiv:3:explain sqlite mode header bytes magic version": [
+  {
+   "authors": [
+    "Julian Sitarek",
+    "the MAGIC Collaboration"
+   ],
+   "excerpt": "MAGIC is a system of two Cherenkov telescopes designed to perform observations of gamma rays with energies from about 50 GeV to tens of TeV. A low energy threshold and an excellent low energy performance make it a powerful instrument for studies of high energy processes in Active Galactic Nuclei (AGN). The MAGIC Collaboration dedicates about 40% of the telescopes' time to such observations, both monitoring of known emitters, and Target of Opportunity observations of flaring events. In this presentation we will discuss the recent highlights of the MAGIC AGN program. In particular, multi year monitoring of radio galaxies, such as M87, and strong peculiar blazars, such as PG 1553+113, will be presented together with new discoveries based on the Target Of Opportunity program.",
+   "ident": "1708.04043",
+   "kind": "arxiv",
+   "provider": "arxiv",
+   "title": "Highlights of the MAGIC AGN program",
+   "url": "https://arxiv.org/abs/1708.04043",
+   "verified_status": "verified",
+   "year": 2017
+  },
+  {
+   "authors": [
+    "The MAGIC Collaboration",
+    "E. Aliu"
+   ],
+   "excerpt": "One fundamental question about pulsars concerns the mechanism of their pulsed electromagnetic emission. Measuring the high-end region of a pulsar's spectrum would shed light on this question. By developing a new electronic trigger, we lowered the threshold of the Major Atmospheric gamma-ray Imaging Cherenkov (MAGIC) telescope to 25 GeV. In this configuration, we detected pulsed gamma-rays from the Crab pulsar that were greater than 25 GeV, revealing a relatively high cutoff energy in the phase-averaged spectrum. This indicates that the emission occurs far out in the magnetosphere, hence excluding the polar-cap scenario as a possible explanation of our measurement. The high cutoff energy also challenges the slot-gap scenario.",
+   "ident": "0809.2998",
+   "kind": "arxiv",
+   "provider": "arxiv",
+   "title": "Observation of Pulsed Gamma-rays Above 25 GeV from the Crab Pulsar with MAGIC",
+   "url": "https://arxiv.org/abs/0809.2998",
+   "verified_status": "verified",
+   "year": 2008
+  },
+  {
+   "authors": [
+    "Josep M. Paredes",
+    "MAGIC Collaboration"
+   ],
+   "excerpt": "MAGIC has been exploring the sky at Very High Energy gamma-rays (50 GeV - 50 TeV) since 2004, operating first with a single telescope and from 2009 with two telescopes in stereoscopic mode. MAGIC has carried out a observational program involving fundamental physics and astrophysics topics. In this paper we present some of the most important results obtained by MAGIC, with a special emphasis in the most recent ones.",
+   "ident": "2003.03841",
+   "kind": "arxiv",
+   "provider": "arxiv",
+   "title": "MAGIC Highlights",
+   "url": "https://arxiv.org/abs/2003.03841",
+   "verified_status": "verified",
+   "year": 2020
+  }
+ ],
+ "arxiv:3:explain sqlite mode header frame layout magic": [
+  {
+   "authors": [
+    "Julian Sitarek",
+    "the MAGIC Collaboration"
+   ],
+   "excerpt": "MAGIC is a system of two Cherenkov telescopes designed to perform observations of gamma rays with energies from about 50 GeV to tens of TeV. A low energy threshold and an excellent low energy performance make it a powerful instrument for studies of high energy processes in Active Galactic Nuclei (AGN). The MAGIC Collaboration dedicates about 40% of the telescopes' time to such observations, both monitoring of known emitters, and Target of Opportunity observations of flaring events. In this presentation we will discuss the recent highlights of the MAGIC AGN program. In particular, multi year monitoring of radio galaxies, such as M87, and strong peculiar blazars, such as PG 1553+113, will be presented together with new discoveries based on the Target Of Opportunity program.",
+   "ident": "1708.04043",
+   "kind": "arxiv",
+   "provider": "arxiv",
+   "title": "Highlights of the MAGIC AGN program",
+   "url": "https://arxiv.org/abs/1708.04043",
+   "verified_status": "verified",
+   "year": 2017
+  },
+  {
+   "authors": [
+    "The MAGIC Collaboration",
+    "E. Aliu"
+   ],
+   "excerpt": "One fundamental question about pulsars concerns the mechanism of their pulsed electromagnetic emission. Measuring the high-end region of a pulsar's spectrum would shed light on this question. By developing a new electronic trigger, we lowered the threshold of the Major Atmospheric gamma-ray Imaging Cherenkov (MAGIC) telescope to 25 GeV. In this configuration, we detected pulsed gamma-rays from the Crab pulsar that were greater than 25 GeV, revealing a relatively high cutoff energy in the phase-averaged spectrum. This indicates that the emission occurs far out in the magnetosphere, hence excluding the polar-cap scenario as a possible explanation of our measurement. The high cutoff energy also challenges the slot-gap scenario.",
+   "ident": "0809.2998",
+   "kind": "arxiv",
+   "provider": "arxiv",
+   "title": "Observation of Pulsed Gamma-rays Above 25 GeV from the Crab Pulsar with MAGIC",
+   "url": "https://arxiv.org/abs/0809.2998",
+   "verified_status": "verified",
+   "year": 2008
+  },
+  {
+   "authors": [
+    "Josep M. Paredes",
+    "MAGIC Collaboration"
+   ],
+   "excerpt": "MAGIC has been exploring the sky at Very High Energy gamma-rays (50 GeV - 50 TeV) since 2004, operating first with a single telescope and from 2009 with two telescopes in stereoscopic mode. MAGIC has carried out a observational program involving fundamental physics and astrophysics topics. In this paper we present some of the most important results obtained by MAGIC, with a special emphasis in the most recent ones.",
+   "ident": "2003.03841",
+   "kind": "arxiv",
+   "provider": "arxiv",
+   "title": "MAGIC Highlights",
+   "url": "https://arxiv.org/abs/2003.03841",
+   "verified_status": "verified",
+   "year": 2020
+  }
+ ],
+ "arxiv:3:explain sqlite mode lock slots write ckpt": [
+  {
+   "authors": [
+    "G. H. Hovsepyan",
+    "A. R. Shahinyan",
+    "Lock Yue Chew",
+    "G. Yu. Kryuchkyan"
+   ],
+   "excerpt": "We discuss phase-locking phenomena at low-level of quanta for parametrically driven nonlinear Kerr resonator (PDNR) in strong quantum regime. Oscillatory mode of PDNR is created in the process of a degenerate down-conversion of photons under interaction with a train of external Gaussian pulses. We calculate the Wigner functions of cavity mode showing two-fold symmetry in phase space and analyse formation of phase-locked states in the regular as well as the quantum chaotic regime.",
+   "ident": "1510.00670",
+   "kind": "arxiv",
+   "provider": "arxiv",
+   "title": "Phase-locking at low-level of quanta",
+   "url": "https://arxiv.org/abs/1510.00670",
+   "verified_status": "verified",
+   "year": 2015
+  },
+  {
+   "authors": [
+    "Fumiya Okamoto",
+    "Mamoru Endo",
+    "Mikihisa Matsuyama",
+    "Yuya Ishizuka",
+    "Yang Liu",
+    "Rei Sakakibara"
+   ],
+   "excerpt": "Optical approaches to quantum computation require the creation of multi-mode photonic quantum states in a controlled fashion. Here we experimentally demonstrate phase locking of two all-optical quantum memories, based on a concatenated cavity system with phase reference beams, for the time-controlled release of two-mode entangled single-photon states. The release time for each mode can be independently determined. The generated states are characterized by two-mode optical homodyne tomography. Entanglement and nonclassicality are preserved for release-time differences up to 400 ns, confirmed by logarithmic negativities and Wigner-function negativities, respectively.",
+   "ident": "2009.06811",
+   "kind": "arxiv",
+   "provider": "arxiv",
+   "title": "Phase Locking between Two All-Optical Quantum Memories",
+   "url": "https://arxiv.org/abs/2009.06811",
+   "verified_status": "verified",
+   "year": 2020
+  },
+  {
+   "authors": [
+    "Cun Li",
+    "Jun Hu",
+    "Bart Hengeveld",
+    "Caroline Hummels"
+   ],
+   "excerpt": "Family mementos document events shaping family life, telling a story within and between family members. The elderly collected some mementos for children, but never recorded stories related to those objects. In this paper, in order to understand the status quo of memento storytelling and sharing of elderly people, contextual inquiry was conducted, which further helped us to identify design opportunities and requirements. Resulting design was defined after brainstorm and user consultation, which was Slots- Memento, a system consisting a slot machine-like device used by the elderly and a flash drive used by the young. The Slots machine-like device utilizes with the metaphor of slots machine, which integrates functions of memento photo displaying, story recording, and preservation. In the flash disk, the young could copy memento photos to it. The system aims to facilitate memento story sharing and preservation within family members. Preliminary evaluation and user test were conducted in evaluation section, the results showed that Slots-Memento was understood and accepted by the elderly users. Photos of mementos were easy to recall memories. It enabled the elderly people to be aware of the stories of the family mementos, as well as aroused their desire to share them with family members. Related research methodology includes contextual inquiry, brainstorming, prototyping, scenario creation, and user test.",
+   "ident": "1807.09069",
+   "kind": "arxiv",
+   "provider": "arxiv",
+   "title": "Slots-Memento : A System Facilitating Intergenerational Story Sharing and Preservation of Family Mementos",
+   "url": "https://arxiv.org/abs/1807.09069",
+   "verified_status": "verified",
+   "year": 2018
+  }
+ ],
+ "arxiv:3:explain sqlite mode primary source html walformat": [
+  {
+   "authors": [
+    "Hameed Al_Qaheri",
+    "Sandipan Dey",
+    "Sugata Sanyal"
+   ],
+   "excerpt": "Many steganographic techniques were proposed for hiding secret message inside images, the simplest of them being the LSB data hiding. In this paper, we suggest a novel data hiding technique in an HTML Web page and also propose some simple techniques to extend the embedding technique to source codes written in any programming language (both case insensitive like HTML, Pascal and case sensitive languages like C, C++, Java). We basically try to exploit the case-redundancy in case-insensitive language, while we try hiding data with minimal changes in the source code (almost not raising suspicion). HTML Tags are case insensitive and hence an alphabet in lowercase and one in uppercase present inside an HTML tag are interpreted in the same manner by the browser, i.e., change in case in a web page is imperceptible to the browser. We first exploit this redundancy and use it to embed secret data inside an web page, with no changes visible to the user of the web page, so that he can not even suspect about the data hiding. The embedded data can be recovered by viewing the source of the HTML page. This technique can easily be extended to embed secret message inside any piece of source-code where the standard interpreter of that language is case-insensitive. For case-sensitive programming languages we do minimal changes in the source code (e.g., add an extra character in the token identified by the lexical analyzer) without violating the lexical and syntactic notation for that language) and try to make the change almost imperceptible.",
+   "ident": "1003.3457",
+   "kind": "arxiv",
+   "provider": "arxiv",
+   "title": "Hiding Inside HTML and Other Source Codes",
+   "url": "https://arxiv.org/abs/1003.3457",
+   "verified_status": "verified",
+   "year": 2010
+  },
+  {
+   "authors": [
+    "G. Marton",
+    "L. Calzoletti",
+    "A. M. Perez Garcia",
+    "C. Kiss",
+    "R. Paladini",
+    "B. Altieri"
+   ],
+   "excerpt": "The Herschel Space Observatory was the fourth cornerstone mission in the European Space Agency (ESA) science programme. It had excellent broad band imaging capabilities in the far-infrared (FIR) and sub-millimetre part of the electromagnetic spectrum. Although the spacecraft finished observing in 2013, it left a large legacy dataset that is far from having been fully explored and still has a great potential for new scientific discoveries. The PACS and SPIRE photometric cameras observed about 8% of the sky in six different wavebands. This document describes the Herschel/PACS Point Source Catalogue (HPPSC), a FIR catalogue based on the broad-band photometric observations of the PACS instrument with filters centred at 70, 100 and 160 microns. We analysed 14842 combined, Level 2.5/Level 3 Herschel/PACS photometric observations. The PACS photometer maps were generated by the JScanam task of the Herschel Interactive Processing Environment (HIPE) v13.0.0. Sources were identified with the HIPE implementation of SUSSEXtractor, and the flux densities obtained by aperture photometry. We found a total of 108 319 point sources that are considered to be reliable in the 70 micron maps, 131 322 at 100 micron and 251 392 point sources in the 160 micron maps. In addition, our quality control algorithm identified 546 587 candidate sources that were found to be extended and 7 185 160 features which did not pass the signal-to-noise and other criteria to be considered reliable sources. These sources were included in the Extended Source List and Rejected Source List of the HPPSC, respectively. The calculated completeness and photometric accuracy values are based on simulations, where artificial sources were injected into the observational timeline with well controlled flux density values. The actual completeness is a complex function of the source flux, photometric band and the background complexity.",
+   "ident": "1705.05693",
+   "kind": "arxiv",
+   "provider": "arxiv",
+   "title": "The Herschel/PACS Point Source Catalogue Explanatory Supplement",
+   "url": "https://arxiv.org/abs/1705.05693",
+   "verified_status": "verified",
+   "year": 2017
+  },
+  {
+   "authors": [
+    "Timo Breuer"
+   ],
+   "excerpt": "This work introduces scrydb, a Python library that enables lexical, semantic, and hybrid search within SQLite. For lexical search, scrydb leverages SQLite's full-text search extension FTS5. Semantic search builds on sqlite-vec, a SQLite extension for vector search. Furthermore, the library allows users to rerank and fuse retrieval results to combine both lexical and semantic approaches, providing a lightweight solution for downstream tasks in information retrieval (IR) or agentic search. We evaluate scrydb on various IR benchmark datasets and demonstrate its effectiveness in text retrieval based on keyword matching, semantic similarity, and rank fusion. In addition, we provide insights into query latency and the trade-off between efficiency and effectiveness. scrydb is available under the MIT license.",
+   "ident": "2608.24060",
+   "kind": "arxiv",
+   "provider": "arxiv",
+   "title": "SQLite is Enough. Lexical, Semantic, and Hybrid Search with scrydb",
+   "url": "https://arxiv.org/abs/2608.24060",
+   "verified_status": "verified",
+   "year": 2026
+  }
+ ],
+ "arxiv:3:explain sqlite mode wal-index -shm structure hash": [
+  {
+   "authors": [
+    "X. Niu",
+    "H. Cao"
+   ],
+   "excerpt": "In this paper, we present a new construction for strong separating hash families by using hypergraphs and obtain some optimal separating hash families. We also improve some previously known bounds of separating hash families.",
+   "ident": "1611.03274",
+   "kind": "arxiv",
+   "provider": "arxiv",
+   "title": "Constructions and bounds for separating hash families",
+   "url": "https://arxiv.org/abs/1611.03274",
+   "verified_status": "verified",
+   "year": 2016
+  },
+  {
+   "authors": [
+    "Corentin Le Coz",
+    "Christopher Battarbee",
+    "Ram\u00f3n Flores",
+    "Thomas Koberda",
+    "Delaram Kahrobaei"
+   ],
+   "excerpt": "We define new families of Tillich-Z\u00e9mor hash functions, using higher dimensional special linear groups over finite fields as platforms. The Cayley graphs of these groups combine fast mixing properties and high girth, which together give rise to good preimage and collision resistance of the corresponding hash functions. We justify the claim that the resulting hash functions are post-quantum secure.",
+   "ident": "2207.03987",
+   "kind": "arxiv",
+   "provider": "arxiv",
+   "title": "Post-quantum hash functions using $\\mathrm{SL}_n(\\mathbb{F}_p)$",
+   "url": "https://arxiv.org/abs/2207.03987",
+   "verified_status": "verified",
+   "year": 2022
+  },
+  {
+   "authors": [
+    "Yakup Kutlu",
+    "Apdullah Yay\u0131k"
+   ],
+   "excerpt": "Many different approaches for neural network based hash functions have been proposed. Statistical analysis must correlate security of them. This paper proposes novel neural hashing approach for gray scale image authentication. The suggested system is rapid, robust, useful and secure. Proposed hash function generates hash values using neural network one-way property and non-linear techniques. As a result security and performance analysis are performed and satisfying results are achieved. These features are dominant reasons for preferring against traditional ones.",
+   "ident": "1703.00726",
+   "kind": "arxiv",
+   "provider": "arxiv",
+   "title": "Grayscale Image Authentication using Neural Hashing",
+   "url": "https://arxiv.org/abs/1703.00726",
+   "verified_status": "verified",
+   "year": 2017
+  }
+ ],
+ "arxiv:3:write-ahead log checkpointing database recovery": [
+  {
+   "authors": [
+    "Jophin John",
+    "Michael Gerndt"
+   ],
+   "excerpt": "Dynamic resource management opens up numerous opportunities in High Performance Computing. It improves the system-level services as well as application performance. Checkpointing can also be deemed as a system-level service and can reap the benefits offered by dynamism. A checkpointing system can have better resource availability by integrating with a malleable resource management system. In addition to fault tolerance, the checkpointing system can cater to the data redistribution demand of malleable applications during resource change. Therefore, we propose iCheck, an adaptive application-level checkpoint management system that can efficiently utilize the system and application level dynamism to provide better checkpointing and data redistribution services to applications.",
+   "ident": "2211.04305",
+   "kind": "arxiv",
+   "provider": "arxiv",
+   "title": "Designing an Adaptive Application-Level Checkpoint Management System for Malleable MPI Applications",
+   "url": "https://arxiv.org/abs/2211.04305",
+   "verified_status": "verified",
+   "year": 2022
+  },
+  {
+   "authors": [
+    "Ziheng Wang",
+    "Alex Aiken"
+   ],
+   "excerpt": "Modern distributed pipelined query engines either do not support intra-query fault tolerance or employ high-overhead approaches such as persisting intermediate outputs or checkpointing state. In this work, we present write-ahead lineage, a novel fault recovery technique that combines Spark's lineage-based replay and write-ahead logging. Unlike Spark, where the lineage is determined before query execution, write-ahead lineage persistently logs lineage at runtime to support dynamic task dependencies in pipelined query engines. Since only KB-sized lineages are persisted instead of MB-sized intermediate outputs, the normal execution overhead is minimal compared to spooling or checkpointing based approaches. To ensure fast fault recovery times, tasks only consume intermediate outputs with persisted lineage, preventing global rollbacks upon failure. In addition, lost tasks from different stages can be recovered in a pipelined parallel manner. We implement write-ahead lineage in a distributed pipelined query engine called Quokka. We show that Quokka is around 2x faster than SparkSQL on the TPC-H benchmark with similar fault recovery performance.",
+   "ident": "2403.08062",
+   "kind": "arxiv",
+   "provider": "arxiv",
+   "title": "Efficient Fault Tolerance for Pipelined Query Engines via Write-ahead Lineage",
+   "url": "https://arxiv.org/abs/2403.08062",
+   "verified_status": "verified",
+   "year": 2024
+  },
+  {
+   "authors": [
+    "Jialing Pei",
+    "Vitaly Shmatikov"
+   ],
+   "excerpt": "Modern databases and data-warehousing systems separate query processing and durable storage. Storage systems have idiosyncratic bugs and security vulnerabilities, thus attacks that compromise only storage are a realistic threat. In this paper, we show that encryption alone is not sufficient to protect databases from compromised storage. Using MongoDB WiredTiger as a concrete example, we demonstrate that sizes of encrypted writes to a durable write-ahead log can reveal sensitive information about the inputs and activities of MongoDB applications. We then design, implement, and evaluate BigFoot, a WAL modification that mitigates size leakage.",
+   "ident": "2111.09374",
+   "kind": "arxiv",
+   "provider": "arxiv",
+   "title": "BigFoot: Exploiting and Mitigating Leakage in Encrypted Write-Ahead Logs",
+   "url": "https://arxiv.org/abs/2111.09374",
+   "verified_status": "verified",
+   "year": 2021
+  }
+ ],
+ "arxiv:3:write-ahead logging sqlite concurrency": [
+  {
+   "authors": [
+    "Jialing Pei",
+    "Vitaly Shmatikov"
+   ],
+   "excerpt": "Modern databases and data-warehousing systems separate query processing and durable storage. Storage systems have idiosyncratic bugs and security vulnerabilities, thus attacks that compromise only storage are a realistic threat. In this paper, we show that encryption alone is not sufficient to protect databases from compromised storage. Using MongoDB WiredTiger as a concrete example, we demonstrate that sizes of encrypted writes to a durable write-ahead log can reveal sensitive information about the inputs and activities of MongoDB applications. We then design, implement, and evaluate BigFoot, a WAL modification that mitigates size leakage.",
+   "ident": "2111.09374",
+   "kind": "arxiv",
+   "provider": "arxiv",
+   "title": "BigFoot: Exploiting and Mitigating Leakage in Encrypted Write-Ahead Logs",
+   "url": "https://arxiv.org/abs/2111.09374",
+   "verified_status": "verified",
+   "year": 2021
+  },
+  {
+   "authors": [
+    "Vitor K. F. Pellegatti",
+    "Gustavo M. D. Vieira"
+   ],
+   "excerpt": "Write-ahead logs (WALs) are a fundamental fault-tolerance technique found in many areas of computer science. WALs must be reliable while maintaining high performance, because all operations will be written to the WAL to ensure their stability. Without reliability a WAL is useless, because its utility is tied to its ability to recover data after a failure. In this paper we describe our experience creating a prototype user space WAL in Rust. We observed that Rust is easy to use, compact and has a very rich set of libraries. More importantly, we have found that the overhead is minimal, with the WAL prototype operating at basically the expected performance of the stable memory device.",
+   "ident": "2507.13062",
+   "kind": "arxiv",
+   "provider": "arxiv",
+   "title": "Design and Reliability of a User Space Write-Ahead Log in Rust",
+   "url": "https://arxiv.org/abs/2507.13062",
+   "verified_status": "verified",
+   "year": 2025
+  },
+  {
+   "authors": [
+    "Ziheng Wang",
+    "Alex Aiken"
+   ],
+   "excerpt": "Modern distributed pipelined query engines either do not support intra-query fault tolerance or employ high-overhead approaches such as persisting intermediate outputs or checkpointing state. In this work, we present write-ahead lineage, a novel fault recovery technique that combines Spark's lineage-based replay and write-ahead logging. Unlike Spark, where the lineage is determined before query execution, write-ahead lineage persistently logs lineage at runtime to support dynamic task dependencies in pipelined query engines. Since only KB-sized lineages are persisted instead of MB-sized intermediate outputs, the normal execution overhead is minimal compared to spooling or checkpointing based approaches. To ensure fast fault recovery times, tasks only consume intermediate outputs with persisted lineage, preventing global rollbacks upon failure. In addition, lost tasks from different stages can be recovered in a pipelined parallel manner. We implement write-ahead lineage in a distributed pipelined query engine called Quokka. We show that Quokka is around 2x faster than SparkSQL on the TPC-H benchmark with similar fault recovery performance.",
+   "ident": "2403.08062",
+   "kind": "arxiv",
+   "provider": "arxiv",
+   "title": "Efficient Fault Tolerance for Pipelined Query Engines via Write-ahead Lineage",
+   "url": "https://arxiv.org/abs/2403.08062",
+   "verified_status": "verified",
+   "year": 2024
+  }
+ ],
+ "crossref:3:sqlite concurrent transactions database locking": [
+  {
+   "authors": [
+    "Philip L. Lehman",
+    "s. Bing Yao"
+   ],
+   "excerpt": "The B-tree and its variants have been found to be highly useful (both theoretically and in practice) for storing large amounts of information, especially on secondary storage devices. We examine the problem of overcoming the inherent difficulty of concurrent operations on such structures, using a practical storage model. A single additional \u201clink\u201d pointer in each node allows a process to easily recover from tree modifications performed by other concurrent processes. Our solution compares favorably with earlier solutions in that the locking scheme is simpler (no read-locks are used) and only a (small) constant number of nodes are locked by any update process at any given time. An informal correctness proof for our system is given.",
+   "ident": "10.1145/319628.319663",
+   "kind": "doi",
+   "provider": "crossref",
+   "title": "Efficient locking for concurrent operations on B-trees",
+   "url": "https://doi.org/10.1145/319628.319663",
+   "verified_status": "verified",
+   "year": 1981
+  },
+  {
+   "authors": [],
+   "excerpt": "",
+   "ident": "10.32614/cran.package.filehashsqlite",
+   "kind": "doi",
+   "provider": "crossref",
+   "title": "filehashSQLite: Simple Key-Value Database using SQLite",
+   "url": "https://doi.org/10.32614/cran.package.filehashsqlite",
+   "verified_status": "verified",
+   "year": 2006
+  },
+  {
+   "authors": [
+    "Kevin Languedoc"
+   ],
+   "excerpt": "",
+   "ident": "10.1007/978-1-4842-2232-4_2",
+   "kind": "doi",
+   "provider": "crossref",
+   "title": "Creating SQLite Databases",
+   "url": "https://doi.org/10.1007/978-1-4842-2232-4_2",
+   "verified_status": "verified",
+   "year": 2016
+  }
+ ],
+ "crossref:3:sqlite wal wal-index shared memory": [
+  {
+   "authors": [],
+   "excerpt": "",
+   "ident": "10.1163/1877-0037_brock_sim_index06n",
+   "kind": "doi",
+   "provider": "crossref",
+   "title": "al-Na\u02bfam wal-bah\u0101\u02beim wal-wa\u1e25\u0161 il\u1e2b - nuz\u016bl ar-ra\u1e25ma il\u1e2b (Index of Titles)",
+   "url": "https://doi.org/10.1163/1877-0037_brock_sim_index06n",
+   "verified_status": "verified",
+   "year": 2014
+  },
+  {
+   "authors": [
+    "Sungmin Kim",
+    "Minseok Kim",
+    "Dam Quang Tuan",
+    "Youjip Won"
+   ],
+   "excerpt": "",
+   "ident": "10.23919/icact.2017.7890219",
+   "kind": "doi",
+   "provider": "crossref",
+   "title": "Atomic multi-database transaction of WAL joumaling mode in SQLite",
+   "url": "https://doi.org/10.23919/icact.2017.7890219",
+   "verified_status": "verified",
+   "year": 2017
+  },
+  {
+   "authors": [
+    "Alexander V. Mantzaris"
+   ],
+   "excerpt": "",
+   "ident": "10.21105/joss.08033",
+   "kind": "doi",
+   "provider": "crossref",
+   "title": "WunDeeDB.jl: An easy to use, zero config, WAL, SQLite backend vector database",
+   "url": "https://doi.org/10.21105/joss.08033",
+   "verified_status": "verified",
+   "year": 2025
+  }
+ ],
+ "openalex:3:write-ahead log checkpoint database recovery": [
+  {
+   "authors": [
+    "C. Mohan",
+    "Don Haderle",
+    "Bruce Lindsay",
+    "Hamid Pirahesh",
+    "Peter Schwarz"
+   ],
+   "excerpt": "[Cited by 1301] DB2 TM, IMS, and Tandem TM systems. ARIES is applicable not only to database management systems but also to persistent object-oriented languages, recoverable file systems and transaction-based operating systems. ARIES has been implemented, to varying degrees, in IBM's OS/2 TM Extended Edition Database Manager, DB2, Workstation Data Save Facility/VM, Starburst and QuickSilver, and in the University of Wisconsin's EXODUS and Gamma database machine.",
+   "ident": "10.1145/128765.128770",
+   "kind": "doi",
+   "provider": "openalex",
+   "title": "ARIES: a transaction recovery method supporting fine-granularity locking and partial rollbacks using write-ahead logging",
+   "url": "https://doi.org/10.1145/128765.128770",
+   "verified_status": "verified",
+   "year": 1992
+  },
+  {
+   "authors": [
+    "Anant Jhingran",
+    "Pratap Khedkar"
+   ],
+   "excerpt": "[Cited by 19] In this paper we examine the recovery time in a database system using a Write-Ahead Log protocol, such as ARIES [9], under the assumption that the buffer replacement policy is strict LRU. In particular, analytical equations for log read time, data I/O, log application, and undo processing time are presented. Our initial model assumes a read/write ratio of one, and a uniform access pattern. This is later generalized to include different read/write ratios, as well as a \u201chot set\u201d model (i.e. x% of the accesses go to y% of the data). We show that in the uniform access model, recovery is dominated by data I/O costs, but under extreme hot-set conditions, this may no longer be true. Furthermore, since we derive anaytical equations, recovery can be analyzed for any set of parameter conditions not discussed here.",
+   "ident": "10.1145/130283.130313",
+   "kind": "doi",
+   "provider": "openalex",
+   "title": "Analysis of recovery in a database system using a write-ahead log protocol",
+   "url": "https://doi.org/10.1145/130283.130313",
+   "verified_status": "verified",
+   "year": 1992
+  },
+  {
+   "authors": [
+    "Anant Jhingran",
+    "Pratap Khedkar"
+   ],
+   "excerpt": "[Cited by 6] In this paper we examine the recovery time in a database system using a Write-Ahead Log protocol, such as ARIES [9], under the assumption that the buffer replacement policy is strict LRU. In particular, analytical equations for log read time, data I/O, log application, and undo processing time are presented. Our initial model assumes a read/write ratio of one, and a uniform access pattern. This is later generalized to include different read/write ratios, as well as a \u201chot set\u201d model (i.e. x% of the accesses go to y% of the data). We show that in the uniform access model, recovery is dominated by data I/O costs, but under extreme hot-set conditions, this may no longer be true. Furthermore, since we derive anaytical equations, recovery can be analyzed for any set of parameter conditions not discussed here.",
+   "ident": "10.1145/141484.130313",
+   "kind": "doi",
+   "provider": "openalex",
+   "title": "Analysis of recovery in a database system using a write-ahead log protocol",
+   "url": "https://doi.org/10.1145/141484.130313",
+   "verified_status": "verified",
+   "year": 1992
+  }
+ ],
+ "openalex:3:write-ahead log checkpoint starvation": [
+  {
+   "authors": [
+    "Cao"
+   ],
+   "excerpt": "[Cited by 3] Fault tolerance for large-scale applications has long been an area of active research, as the size of the computation keeps growing. One of the components of a fault-tolerance strategy is checkpointing. However, no explicit checkpoint-restart solution has been available for applications running over RDMA-based networks. RDMA-based networks are the primary network used in high-performance computing, and many researchers believe that RDMA networks will be widely deployed in the Cloud as the costs decrease. Existing approaches often rely on a solution that is specific to the particular MPI implementation or other parallel model in order to disconnect the network at checkpoint time, and to reconnect the network at restart time. Such schemes are difficult to incorporate for new parallel programming models, and also imply higher checkpoint overhead.",
+   "ident": "10.17760/d20290419",
+   "kind": "doi",
+   "provider": "openalex",
+   "title": "Transparent checkpointing over RDMA-based networks",
+   "url": "https://doi.org/10.17760/d20290419",
+   "verified_status": "verified",
+   "year": 2017
+  },
+  {
+   "authors": [
+    "Peiyu Cai"
+   ],
+   "excerpt": "[Cited by 0] In recent years, a significant amount of research has been done on job scheduling in high performance computing area. Parallel jobs have different running time and require a different number of processors, thus jobs need to be scheduled and packed to improve system utilization. Scojo-PECT is a job scheduler which provides service guarantees by using coarse-grain time sharing. However, Scojo-PECT does not provide process migration. We extend the Scojo-PECT by migrating parallel jobs based on system-level checkpointing. We investigate different cases in the Scojo-PECT scheduling algorithm where migration based on system-level checkpointing can be used to improve resource utilization and reduce job response time. Our experimental results show reduction of relative response times on medium jobs over the results of the original Scojo-PECT scheduler and the long jobs do not suffer any disadvantage.",
+   "ident": "W2995271919",
+   "kind": "openalex",
+   "provider": "openalex",
+   "title": "Extending Scojo-PECT by migration based on system-level checkpointing",
+   "url": "https://openalex.org/W2995271919",
+   "verified_status": "verified",
+   "year": 2009
+  },
+  {
+   "authors": [
+    "Rohan Garg"
+   ],
+   "excerpt": "[Cited by 1] While large-scale HPC systems are critical for expediting progress in many scientific fields, exascale computing will face severe resilience challenges. Checkpoint-restart is an important technology that large-scale applications continue to rely on to make forward progress in the presence of failures. Previous work in this domain has failed to address two key challenges: (a) support for transparent checkpointing of modern hardware accelerator-based HPC systems, such as those using GPUs and newer RDMA networks; and (b) reducing the large I/O overhead that leads to reduced productivity and contention. To address the first challenge, this dissertation presents a new transparent checkpointing framework, based on \"split processes\". The framework uses the hardware virtual memory subsystem of the host CPU to decouple computation state from the external subsystem context. This isolation between the application process and the external subsystem context enables transparent checkpointing for two diverse, well-known problems: checkpointing of modern CUDA-based programs; and transparent checkpointing of MPI applications, running over a variety of RDMA networks and using different MPI implementations with a single code base. To address the second challenge, this dissertation demonstrates that system reliability and application resilience characteristics can be used to improve system (and individual application) throughput and reduce the checkpointing I/O overhead.",
+   "ident": "10.17760/d20316244",
+   "kind": "doi",
+   "provider": "openalex",
+   "title": "Extending the domain of transparent checkpoint-restart for large-scale HPC",
+   "url": "https://doi.org/10.17760/d20316244",
+   "verified_status": "verified",
+   "year": 2019
+  }
+ ],
+ "openalex:3:write-ahead log checkpointing database": [
+  {
+   "authors": [
+    "Qiulin Wu",
+    "You Zhou",
+    "Fei Wu",
+    "Ke Wang",
+    "Hao Lv",
+    "Jiguang Wan"
+   ],
+   "excerpt": "[Cited by 3] Write-ahead logging (WAL) has been widely used to provide transactional atomicity in databases, such as SQLite and MySQL/InnoDB. However, the WAL introduces duplicate writes, where changes are recorded in the WAL file and then written to the database file, called checkpointing writes. On the other hand, NAND flash-based SSDs, which have an inherent indirection software layer, called flash translation layer (FTL), become commonplace in modern storage systems. Innovative SSD designs have been proposed to eliminate the WAL overheads by exploiting the FTL, such as providing an atomic write interface or utilizing its address remapping. However, these designs introduce significant performance overheads of maintaining and persisting extra transactional information to guarantee the transactional atomicity or mapping consistency. In this paper, we propose single-write WAL (SW-WAL), a novel cross-layer design, to eliminate WAL-induced duplicate writes on SSDs with minimal overheads. The SSD exposes an address remapping interface to the host, through which the checkpointing writes can be completed without conducting real data writes. To ensure the transactional atomicity and mapping consistency, we make the SSD aware of the transactional writes to the WAL file. Specifically, when transactional data are written to the WAL file, both transactional and mapping semantics are delivered from the host to the SSD and persisted in relevant flash pages as housekeeping metadata without any extra overheads. We implement a prototype of SW-WAL, which runs a popular database SQLite on an emulated NVMe SSD. Experimental results show that SW-WAL improves the database performance by up to 62% compared with original SQLite that bears the WAL overheads and up to 32% compared with the state-of-the-art design that eliminates the WAL overheads.",
+   "ident": "10.23919/date51398.2021.9473923",
+   "kind": "doi",
+   "provider": "openalex",
+   "title": "SW-WAL: Leveraging Address Remapping of SSDs to Achieve Single-Write Write-Ahead Logging",
+   "url": "https://doi.org/10.23919/date51398.2021.9473923",
+   "verified_status": "verified",
+   "year": 2021
+  },
+  {
+   "authors": [
+    "C. Mohan",
+    "Don Haderle",
+    "Bruce Lindsay",
+    "Hamid Pirahesh",
+    "Peter Schwarz"
+   ],
+   "excerpt": "[Cited by 1301] DB2 TM, IMS, and Tandem TM systems. ARIES is applicable not only to database management systems but also to persistent object-oriented languages, recoverable file systems and transaction-based operating systems. ARIES has been implemented, to varying degrees, in IBM's OS/2 TM Extended Edition Database Manager, DB2, Workstation Data Save Facility/VM, Starburst and QuickSilver, and in the University of Wisconsin's EXODUS and Gamma database machine.",
+   "ident": "10.1145/128765.128770",
+   "kind": "doi",
+   "provider": "openalex",
+   "title": "ARIES: a transaction recovery method supporting fine-granularity locking and partial rollbacks using write-ahead logging",
+   "url": "https://doi.org/10.1145/128765.128770",
+   "verified_status": "verified",
+   "year": 1992
+  },
+  {
+   "authors": [
+    "Anant Jhingran",
+    "Pratap Khedkar"
+   ],
+   "excerpt": "[Cited by 19] In this paper we examine the recovery time in a database system using a Write-Ahead Log protocol, such as ARIES [9], under the assumption that the buffer replacement policy is strict LRU. In particular, analytical equations for log read time, data I/O, log application, and undo processing time are presented. Our initial model assumes a read/write ratio of one, and a uniform access pattern. This is later generalized to include different read/write ratios, as well as a \u201chot set\u201d model (i.e. x% of the accesses go to y% of the data). We show that in the uniform access model, recovery is dominated by data I/O costs, but under extreme hot-set conditions, this may no longer be true. Furthermore, since we derive anaytical equations, recovery can be analyzed for any set of parameter conditions not discussed here.",
+   "ident": "10.1145/130283.130313",
+   "kind": "doi",
+   "provider": "openalex",
+   "title": "Analysis of recovery in a database system using a write-ahead log protocol",
+   "url": "https://doi.org/10.1145/130283.130313",
+   "verified_status": "verified",
+   "year": 1992
+  }
+ ],
+ "openalex:3:write-ahead log snapshot isolation concurrency": [
+  {
+   "authors": [
+    "Maysam Yabandeh",
+    "Daniel G\u00f3mez Ferro"
+   ],
+   "excerpt": "[Cited by 52] The support for transactions is an essential part of a database management system (DBMS). Without this support, the developers are burdened with ensuring atomic execution of a transaction despite failures as well as concurrent accesses to the database by other transactions. Ideally, a transactional system provides serializability, which means that the outcome of concurrent transactions is equivalent to a serial execution of them. Based on experiences on lock-based implementations, nevertheless, serializability is known as an expensive feature that comes with high overhead and low concurrency. Commercial systems, hence, compromise serializability by implementing weaker guarantees such as snapshot isolation . The developers, therefore, are still burdened with the anomalies that could arise due to the lack of serializability. There have been recent attempts to enrich large-scale data stores, such as HBase and BigTable, with transactional support. Not surprisingly, inspired by traditional database management systems, serializability is usually compromised for the benefit of efficiency. For example, Google Percolator, implements lock-based snapshot isolation on top of BigTable. We show in this paper that this compromise is not necessary in lock-free implementations of transactional support. We introduce write-snapshot isolation , a novel isolation level that has a performance comparable with that of snapshot isolation, and yet provides serializability. The main insight in write-snapshot isolation is to prevent read-write conflicts in contrast to write-write conflicts that are prevented by snapshot isolation.",
+   "ident": "10.1145/2168836.2168853",
+   "kind": "doi",
+   "provider": "openalex",
+   "title": "A critique of snapshot isolation",
+   "url": "https://doi.org/10.1145/2168836.2168853",
+   "verified_status": "verified",
+   "year": 2012
+  },
+  {
+   "authors": [
+    "Michael J. Cahill",
+    "Uwe R\u00f6hm",
+    "Alan David Fekete"
+   ],
+   "excerpt": "[Cited by 148] Many popular database management systems offer snapshot isolation rather than full serializability. There are well-known anomalies permitted by snapshot isolation that can lead to violations of data consistency by interleaving transactions that individually maintain consistency. Until now, the only way to prevent these anomalies was to modify the applications by introducing artificial locking or update conflicts, following careful analysis of conflicts between all pairs of transactions. This paper describes a modification to the concurrency control algorithm of a database management system that automatically detects and prevents snapshot isolation anomalies at runtime for arbitrary applications, thus providing serializable isolation. The new algorithm preserves the properties that make snapshot isolation attractive, including that readers do not block writers and vice versa. An implementation and performance study of the algorithm are described, showing that the throughput approaches that of snapshot isolation in most cases.",
+   "ident": "10.1145/1376616.1376690",
+   "kind": "doi",
+   "provider": "openalex",
+   "title": "Serializable isolation for snapshot databases",
+   "url": "https://doi.org/10.1145/1376616.1376690",
+   "verified_status": "verified",
+   "year": 2008
+  },
+  {
+   "authors": [
+    "C. Mohan",
+    "Don Haderle",
+    "Bruce Lindsay",
+    "Hamid Pirahesh",
+    "Peter Schwarz"
+   ],
+   "excerpt": "[Cited by 1301] DB2 TM, IMS, and Tandem TM systems. ARIES is applicable not only to database management systems but also to persistent object-oriented languages, recoverable file systems and transaction-based operating systems. ARIES has been implemented, to varying degrees, in IBM's OS/2 TM Extended Edition Database Manager, DB2, Workstation Data Save Facility/VM, Starburst and QuickSilver, and in the University of Wisconsin's EXODUS and Gamma database machine.",
+   "ident": "10.1145/128765.128770",
+   "kind": "doi",
+   "provider": "openalex",
+   "title": "ARIES: a transaction recovery method supporting fine-granularity locking and partial rollbacks using write-ahead logging",
+   "url": "https://doi.org/10.1145/128765.128770",
+   "verified_status": "verified",
+   "year": 1992
+  }
+ ],
+ "openalex:3:write-ahead logging checkpoint starvation": [
+  {
+   "authors": [
+    "Cao"
+   ],
+   "excerpt": "[Cited by 3] Fault tolerance for large-scale applications has long been an area of active research, as the size of the computation keeps growing. One of the components of a fault-tolerance strategy is checkpointing. However, no explicit checkpoint-restart solution has been available for applications running over RDMA-based networks. RDMA-based networks are the primary network used in high-performance computing, and many researchers believe that RDMA networks will be widely deployed in the Cloud as the costs decrease. Existing approaches often rely on a solution that is specific to the particular MPI implementation or other parallel model in order to disconnect the network at checkpoint time, and to reconnect the network at restart time. Such schemes are difficult to incorporate for new parallel programming models, and also imply higher checkpoint overhead.",
+   "ident": "10.17760/d20290419",
+   "kind": "doi",
+   "provider": "openalex",
+   "title": "Transparent checkpointing over RDMA-based networks",
+   "url": "https://doi.org/10.17760/d20290419",
+   "verified_status": "verified",
+   "year": 2017
+  },
+  {
+   "authors": [
+    "Peiyu Cai"
+   ],
+   "excerpt": "[Cited by 0] In recent years, a significant amount of research has been done on job scheduling in high performance computing area. Parallel jobs have different running time and require a different number of processors, thus jobs need to be scheduled and packed to improve system utilization. Scojo-PECT is a job scheduler which provides service guarantees by using coarse-grain time sharing. However, Scojo-PECT does not provide process migration. We extend the Scojo-PECT by migrating parallel jobs based on system-level checkpointing. We investigate different cases in the Scojo-PECT scheduling algorithm where migration based on system-level checkpointing can be used to improve resource utilization and reduce job response time. Our experimental results show reduction of relative response times on medium jobs over the results of the original Scojo-PECT scheduler and the long jobs do not suffer any disadvantage.",
+   "ident": "W2995271919",
+   "kind": "openalex",
+   "provider": "openalex",
+   "title": "Extending Scojo-PECT by migration based on system-level checkpointing",
+   "url": "https://openalex.org/W2995271919",
+   "verified_status": "verified",
+   "year": 2009
+  },
+  {
+   "authors": [
+    "Rohan Garg"
+   ],
+   "excerpt": "[Cited by 1] While large-scale HPC systems are critical for expediting progress in many scientific fields, exascale computing will face severe resilience challenges. Checkpoint-restart is an important technology that large-scale applications continue to rely on to make forward progress in the presence of failures. Previous work in this domain has failed to address two key challenges: (a) support for transparent checkpointing of modern hardware accelerator-based HPC systems, such as those using GPUs and newer RDMA networks; and (b) reducing the large I/O overhead that leads to reduced productivity and contention. To address the first challenge, this dissertation presents a new transparent checkpointing framework, based on \"split processes\". The framework uses the hardware virtual memory subsystem of the host CPU to decouple computation state from the external subsystem context. This isolation between the application process and the external subsystem context enables transparent checkpointing for two diverse, well-known problems: checkpointing of modern CUDA-based programs; and transparent checkpointing of MPI applications, running over a variety of RDMA networks and using different MPI implementations with a single code base. To address the second challenge, this dissertation demonstrates that system reliability and application resilience characteristics can be used to improve system (and individual application) throughput and reduce the checkpointing I/O overhead.",
+   "ident": "10.17760/d20316244",
+   "kind": "doi",
+   "provider": "openalex",
+   "title": "Extending the domain of transparent checkpoint-restart for large-scale HPC",
+   "url": "https://doi.org/10.17760/d20316244",
+   "verified_status": "verified",
+   "year": 2019
+  }
+ ],
+ "openalex:3:write-ahead logging snapshot isolation concurrency": [
+  {
+   "authors": [
+    "Maysam Yabandeh",
+    "Daniel G\u00f3mez Ferro"
+   ],
+   "excerpt": "[Cited by 52] The support for transactions is an essential part of a database management system (DBMS). Without this support, the developers are burdened with ensuring atomic execution of a transaction despite failures as well as concurrent accesses to the database by other transactions. Ideally, a transactional system provides serializability, which means that the outcome of concurrent transactions is equivalent to a serial execution of them. Based on experiences on lock-based implementations, nevertheless, serializability is known as an expensive feature that comes with high overhead and low concurrency. Commercial systems, hence, compromise serializability by implementing weaker guarantees such as snapshot isolation . The developers, therefore, are still burdened with the anomalies that could arise due to the lack of serializability. There have been recent attempts to enrich large-scale data stores, such as HBase and BigTable, with transactional support. Not surprisingly, inspired by traditional database management systems, serializability is usually compromised for the benefit of efficiency. For example, Google Percolator, implements lock-based snapshot isolation on top of BigTable. We show in this paper that this compromise is not necessary in lock-free implementations of transactional support. We introduce write-snapshot isolation , a novel isolation level that has a performance comparable with that of snapshot isolation, and yet provides serializability. The main insight in write-snapshot isolation is to prevent read-write conflicts in contrast to write-write conflicts that are prevented by snapshot isolation.",
+   "ident": "10.1145/2168836.2168853",
+   "kind": "doi",
+   "provider": "openalex",
+   "title": "A critique of snapshot isolation",
+   "url": "https://doi.org/10.1145/2168836.2168853",
+   "verified_status": "verified",
+   "year": 2012
+  },
+  {
+   "authors": [
+    "Michael J. Cahill",
+    "Uwe R\u00f6hm",
+    "Alan David Fekete"
+   ],
+   "excerpt": "[Cited by 148] Many popular database management systems offer snapshot isolation rather than full serializability. There are well-known anomalies permitted by snapshot isolation that can lead to violations of data consistency by interleaving transactions that individually maintain consistency. Until now, the only way to prevent these anomalies was to modify the applications by introducing artificial locking or update conflicts, following careful analysis of conflicts between all pairs of transactions. This paper describes a modification to the concurrency control algorithm of a database management system that automatically detects and prevents snapshot isolation anomalies at runtime for arbitrary applications, thus providing serializable isolation. The new algorithm preserves the properties that make snapshot isolation attractive, including that readers do not block writers and vice versa. An implementation and performance study of the algorithm are described, showing that the throughput approaches that of snapshot isolation in most cases.",
+   "ident": "10.1145/1376616.1376690",
+   "kind": "doi",
+   "provider": "openalex",
+   "title": "Serializable isolation for snapshot databases",
+   "url": "https://doi.org/10.1145/1376616.1376690",
+   "verified_status": "verified",
+   "year": 2008
+  },
+  {
+   "authors": [
+    "C. Mohan",
+    "Don Haderle",
+    "Bruce Lindsay",
+    "Hamid Pirahesh",
+    "Peter Schwarz"
+   ],
+   "excerpt": "[Cited by 1301] DB2 TM, IMS, and Tandem TM systems. ARIES is applicable not only to database management systems but also to persistent object-oriented languages, recoverable file systems and transaction-based operating systems. ARIES has been implemented, to varying degrees, in IBM's OS/2 TM Extended Edition Database Manager, DB2, Workstation Data Save Facility/VM, Starburst and QuickSilver, and in the University of Wisconsin's EXODUS and Gamma database machine.",
+   "ident": "10.1145/128765.128770",
+   "kind": "doi",
+   "provider": "openalex",
+   "title": "ARIES: a transaction recovery method supporting fine-granularity locking and partial rollbacks using write-ahead logging",
+   "url": "https://doi.org/10.1145/128765.128770",
+   "verified_status": "verified",
+   "year": 1992
+  }
+ ],
+ "wikipedia:3:sqlite write-ahead logging": [
+  {
+   "authors": [],
+   "excerpt": "SQLite ( \"S-Q-L-ite\", \"sequel-ite\") is a free and open-source relational database engine written in the C programming language. It is not a standalone application; rather, it is a library that software developers embed in their applications. As such, it belongs to the family of embedded databases. According to its developers, SQLite is the most widely deployed database engine, as it is used by several of the top web browsers, operating systems, mobile phones, and other embedded systems. Many programming languages have bindings to the SQLite library. It generally follows PostgreSQL syntax, but does not enforce type checking by default. This means that one can, for example, insert a string into a column defined as an integer. Although it is a lightweight embedded database, SQLite implements most of the SQL standard and the relational model, including transactions and ACID guarantees. However, it omits many features implemented by other databases, such as materialized views and complete support for triggers and ALTER TABLE statements.",
+   "ident": "SQLite",
+   "kind": "wikipedia",
+   "provider": "wikipedia",
+   "title": "SQLite",
+   "url": "https://en.wikipedia.org/wiki/SQLite",
+   "verified_status": "verified",
+   "year": null
+  },
+  {
+   "authors": [],
+   "excerpt": "PostgreSQL ( POHST-gres-kew-EL), also known as Postgres, is a free and open-source relational database management system (RDBMS) emphasizing extensibility and SQL compliance. PostgreSQL features transactions with atomicity, consistency, isolation, durability (ACID) properties, automatically updatable views, materialized views, triggers, foreign keys, and stored procedures. It is supported on all major operating systems, including Windows, Linux, macOS, FreeBSD, OpenBSD and NetBSD, and handles a range of workloads from single machines to data warehouses, data lakes, or web services with many concurrent users. The PostgreSQL Global Development Group focuses only on developing a database engine and closely related components. This core is, technically, what comprises PostgreSQL itself, but there is an extensive developer community and ecosystem that provides other important feature sets that might, traditionally, be provided by a proprietary software vendor. These include special-purpose database engine features, like those needed to support a geospatial or temporal database or features which emulate other database products. Also available from third parties are a wide variety of user...",
+   "ident": "PostgreSQL",
+   "kind": "wikipedia",
+   "provider": "wikipedia",
+   "title": "PostgreSQL",
+   "url": "https://en.wikipedia.org/wiki/PostgreSQL",
+   "verified_status": "verified",
+   "year": null
+  },
+  {
+   "authors": [],
+   "excerpt": "Berkeley DB (BDB) is an embedded database software library for key\u2013value data, historically significant in open-source software. Berkeley DB is written in C, with API bindings for many other programming languages. BDB stores arbitrary key\u2013data pairs as byte arrays and supports multiple data items for a single key. Berkeley DB is not a relational database, although it has database features, including database transactions, multiversion concurrency control and write-ahead logging. BDB runs on a wide variety of operating systems, including most Unix-like and Windows systems, and real-time operating systems. BDB was commercially supported and developed by Sleepycat Software from 1996 to 2006. Sleepycat Software was acquired by Oracle Corporation in February 2006, who continued to develop and sell the C Berkeley DB library. In 2013, Oracle re-licensed BDB under the AGPL license and released new versions until May 2020. Bloomberg L.P. continues to develop a fork of the 2013 version of BDB within their Comdb2 database, under the original Sleepycat permissive license.",
+   "ident": "Berkeley DB",
+   "kind": "wikipedia",
+   "provider": "wikipedia",
+   "title": "Berkeley DB",
+   "url": "https://en.wikipedia.org/wiki/Berkeley_DB",
+   "verified_status": "verified",
+   "year": null
+  }
+ ]
+}

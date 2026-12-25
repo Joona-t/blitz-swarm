@@ -68,7 +68,7 @@ class ModelsConfig:
     default: str = "standard"
     roles: dict[str, str] = field(default_factory=dict)
     # WP7: `<role>_provider = "<provider id>"` pins a role to a provider other
-    # than [backend] default, e.g. judge_provider = "claude" so the judge is
+    # than [backend] default, e.g. judge_provider = "gemini" so the judge is
     # a different model family from the researchers (FRONTIER-RESEARCH §3).
     providers: dict[str, str] = field(default_factory=dict)
 

@@ -24,7 +24,7 @@ from backends import (
     is_unavailable_error,
 )
 from backends.adapters.acp import ACPBackend
-from backends.adapters.cli import ClaudeCLIBackend, CodexLocalBackend, GeminiCLIBackend
+from backends.adapters.cli import CodexLocalBackend, GeminiCLIBackend
 from backends.adapters.generic_cli import GenericCLIBackend
 from backends.adapters.ollama import OllamaHTTPBackend
 from backends.adapters.openai_http import OpenAIHTTPBackend
@@ -34,7 +34,6 @@ from tests.fakes import CONFORMANCE_SCHEMA, GOOD_PAYLOAD, PLAIN_TEXT, FakeWorld,
 # test below fails if the registry knows an adapter this table does not.
 ADAPTERS = {
     "codex_cli": lambda: CodexLocalBackend(model="m"),
-    "claude_cli": lambda: ClaudeCLIBackend(model="m"),
     "gemini_cli": lambda: GeminiCLIBackend(model="m"),
     "generic_cli": lambda: GenericCLIBackend(command=["tool", "--model", "{model}", "--prompt-file", "{prompt_file}"], model="m"),
     "generic_cli[native-schema]": lambda: GenericCLIBackend(command=["tool", "{model}", "{prompt_file}", "{schema_file}"], model="m"),
@@ -121,8 +120,6 @@ def test_no_tools_call(monkeypatch, adapter_id):
     _assert_shape(r)
     assert not r.errored, r.error
     for cmd in world.spawned:
-        if cmd[0] == "claude":
-            assert cmd[cmd.index("--tools") + 1] == ""
         if cmd[0] == "codex":
             assert cmd[cmd.index("--sandbox") + 1] == "read-only"
 

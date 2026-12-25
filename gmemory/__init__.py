@@ -28,6 +28,6 @@ Modules:
   schema.sql       Canonical SQLite schema
 
 LLM hooks live behind injection — every callable that would normally
-shell to Claude is overrideable so the test suite can run scipy-free
+shell to the configured CLI is overrideable so the test suite can run scipy-free
 and LLM-free.
 """

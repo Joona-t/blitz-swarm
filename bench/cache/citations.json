@@ -1,4 +1,60 @@
 {
+ "arxiv:2111.09374": {
+  "exists": true,
+  "title": "BigFoot: Exploiting and Mitigating Leakage in Encrypted Write-Ahead Logs"
+ },
+ "arxiv:2403.08062": {
+  "exists": true,
+  "title": "Efficient Fault Tolerance for Pipelined Query Engines via Write-ahead Lineage"
+ },
+ "doi:10.1145/128765.128770": {
+  "exists": true,
+  "title": "ARIES"
+ },
+ "doi:10.1145/130283.130313": {
+  "exists": true,
+  "title": "Analysis of recovery in a database system using a write-ahead log protocol"
+ },
+ "doi:10.1145/1376616.1376690": {
+  "exists": true,
+  "title": "Serializable isolation for snapshot databases"
+ },
+ "doi:10.1145/141484.130313": {
+  "exists": true,
+  "title": "Analysis of recovery in a database system using a write-ahead log protocol"
+ },
+ "doi:10.1145/2168836.2168853": {
+  "exists": true,
+  "title": "A critique of snapshot isolation"
+ },
+ "doi:10.23919/date51398.2021.9473923": {
+  "exists": true,
+  "title": "SW-WAL: Leveraging Address Remapping of SSDs to Achieve Single-Write Write-Ahead Logging"
+ },
+ "doi:10.23919/icact.2017.7890219": {
+  "exists": true,
+  "title": "Atomic multi-database transaction of WAL joumaling mode in SQLite"
+ },
+ "url:https://en.wikipedia.org/wiki/Berkeley_DB": {
+  "exists": true,
+  "title": ""
+ },
+ "url:https://en.wikipedia.org/wiki/PostgreSQL": {
+  "exists": true,
+  "title": ""
+ },
+ "url:https://en.wikipedia.org/wiki/SQLite": {
+  "exists": true,
+  "title": ""
+ },
+ "url:https://sqlite.org/fileformat2.html": {
+  "exists": true,
+  "title": ""
+ },
+ "url:https://sqlite.org/walformat.html": {
+  "exists": true,
+  "title": ""
+ },
  "url:https://www.sqlite.org/fileformat2.html#wal": {
   "exists": true,
   "title": ""

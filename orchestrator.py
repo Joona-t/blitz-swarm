@@ -304,7 +304,7 @@ def invoke_agent(
     """Invoke a single agent through the configured backend layer.
 
     Retries once on parse/schema failure and normalizes telemetry across
-    Codex, Claude, and Gemini adapters. Runs with no tools, one turn, in
+    Codex, Gemini, Ollama, OpenAI-HTTP, ACP, and generic CLI adapters. Runs with no tools, one turn, in
     `scratch_dir` (default: an ad-hoc output/scratch/ dir).
     """
     agent_label = f"{agent.role}({agent.id})"
