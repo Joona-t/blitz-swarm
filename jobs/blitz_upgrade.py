@@ -621,7 +621,7 @@ def _invoke_live(kind: str, *, tracker: BudgetTracker, **kw: Any) -> dict[str, A
         # even when every agent call failed, reporting tokens=0 + quality=0.
         # That is NOT data — flag it errored so C4 retries/excludes instead of
         # recording a poisoning 0.0 (live run 2026-06-10: 14/20 baseline cells
-        # were silently zeroed this way during a claude outage burst).
+        # were silently zeroed this way during a provider outage burst).
         zero_signature = (rec is None) or (tokens == 0 and quality == 0.0)
         return {
             "ok": not zero_signature,
@@ -789,7 +789,7 @@ def _invoke_live(kind: str, *, tracker: BudgetTracker, **kw: Any) -> dict[str, A
             max_rounds=int(kw.get("max_rounds", 4)),
             use_redis=bool(kw.get("use_redis", False)),
             seed=int(seed),
-            backend_id=kw.get("backend_id"),  # claude-only honored in verify too
+            backend_id=kw.get("backend_id"),  # configured backend honored in verify too
         )
         prev = os.environ.get("BLITZ_FEATURE_OVERRIDES")
         os.environ["BLITZ_FEATURE_OVERRIDES"] = json.dumps(
@@ -1176,7 +1176,7 @@ def _run_cells(
         # record the cell failed (excluded from samples — missing, never 0.0).
         # A usage-window exhaustion PAUSES the phase instead (resume retries the
         # SAME cell after the window resets — this is what makes the
-        # multi-window claude-only story actually true).
+        # multi-window single-provider story actually true).
         attempts = 0
         cell_tokens_total = 0
         last_error = ""
@@ -2260,9 +2260,9 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--ignore-calibration", action="store_true",
                     help="Skip the C3 pre-flight feasibility refusal (the "
                          "calibration cell still runs and is recorded).")
-    ap.add_argument("--backend", default="claude",
+    ap.add_argument("--backend", default="codex",
                     help="Provider id from blitz.toml [backend.providers] for swarm "
-                         "runs (default: claude, honoring the claude-only job choice). "
+                         "runs (default: codex). "
                          "Threaded into run_swarm backend_id; every role's model "
                          "resolves from [models] tiers for that provider.")
     ap.add_argument("--slate", default="bench/slate_upgrade.toml",

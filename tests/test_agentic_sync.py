@@ -588,6 +588,22 @@ async def test_run_sync_swarm_handles_claim_retraction_cleanly(tmp_path, monkeyp
     assert summary.consensus_reached is True
 
 
+def test_is_explicit_retraction_ignores_negated_prose_and_unverified_notes():
+    """Live pilot regression (2026-12-25): 'I am not retracting the claim' must NOT retract."""
+    from sync.engine import _is_explicit_retraction
+
+    assert _is_explicit_retraction(
+        "I am not retracting the claim, because it is well known and I am confident in it.", 0.75
+    ) is False
+    assert _is_explicit_retraction(
+        "Cannot verify from [S1]; keeping [UNVERIFIED] without withdrawing.", 0.7
+    ) is False
+    assert _is_explicit_retraction("I do not retract this claim.", 0.8) is False
+    assert _is_explicit_retraction("[RETRACT] This claim was factually incorrect.", 0.8) is True
+    assert _is_explicit_retraction("I retract the earlier claim.", 0.8) is True
+    assert _is_explicit_retraction("Low confidence fallback", 0.2) is True
+
+
 # ---------------------------------------------------------------------------
 # 5. Mythos Reactive DAG + Live Interface Contract Synchronization
 # ---------------------------------------------------------------------------

@@ -182,94 +182,11 @@ def test_invoke_agent_sets_no_tools_one_turn_and_scratch_cwd(tmp_path, monkeypat
     assert Path(call.cwd).resolve() != REPO.resolve()
 
 
-def _fake_claude(monkeypatch, *, help_text: str, calls: list, envelope: dict):
-    monkeypatch.setattr(cli_adapters.shutil, "which", lambda name: "/usr/bin/claude")
-
-    def fake_run(cmd, **kwargs):
-        calls.append((cmd, kwargs))
-        if cmd[:2] == ["claude", "--help"]:
-            # WP3: a build without --tools refuses no-tools calls, so the
-            # default fake build advertises it; tests about that refusal
-            # pass their own help text through `_fake_claude`.
-            text = help_text if "--tools" in help_text or help_text == "NO_TOOLS_FLAG" else help_text + " --tools"
-            text = "" if help_text == "NO_TOOLS_FLAG" else text
-            return subprocess.CompletedProcess(cmd, 0, stdout=text, stderr="")
-        return subprocess.CompletedProcess(cmd, 0, stdout=json.dumps(envelope), stderr="")
-
-    monkeypatch.setattr(cli_adapters.subprocess, "run", fake_run)
-
-
 @pytest.fixture(autouse=True)
 def _reset_probe(monkeypatch, tmp_path):
-    cli_adapters.reset_claude_probe_cache()
     # Ad-hoc scratch cwds (output/scratch/adhoc_<pid>) stay out of the repo.
     monkeypatch.setattr(orchestrator, "OUTPUT_DIR", tmp_path / "output")
     yield
-    cli_adapters.reset_claude_probe_cache()
-
-
-def _model_cmds(calls):
-    return [(c, kw) for c, kw in calls if c[:2] != ["claude", "--help"]]
-
-
-def test_claude_adapter_forwards_tools_and_max_turns_when_advertised(monkeypatch):
-    calls: list = []
-    _fake_claude(monkeypatch, help_text="--tools <tools...>  --max-turns <n>  --effort <level>",
-                 calls=calls, envelope={"structured_output": {"a": 1}})
-    be = cli_adapters.ClaudeCLIBackend()
-    be.call(AgentCall(role="r", prompt="p", model="m", tools=None, max_turns=1))
-    be.call(AgentCall(role="r", prompt="p", model="m", tools=["Read", "Grep"], max_turns=3))
-    be.call(AgentCall(role="r", prompt="p", model="m"))
-    cmds = [c for c, _ in _model_cmds(calls)]
-    assert cmds[0][cmds[0].index("--tools") + 1] == ""
-    assert cmds[0][cmds[0].index("--max-turns") + 1] == "1"
-    assert cmds[1][cmds[1].index("--tools") + 1] == "Read,Grep"
-    assert cmds[1][cmds[1].index("--max-turns") + 1] == "3"
-    assert cmds[2][cmds[2].index("--tools") + 1] == "" and "--max-turns" not in cmds[2]
-    assert sum(1 for c, _ in calls if c[:2] == ["claude", "--help"]) == 1
-
-
-def test_claude_adapter_omits_flags_this_cli_build_does_not_advertise(monkeypatch):
-    calls: list = []
-    _fake_claude(monkeypatch, help_text="NO_TOOLS_FLAG", calls=calls,
-                 envelope={"structured_output": {"a": 1}})
-    # tools=[] (an explicit empty allowlist) is not a no-tools guarantee
-    # request, so the call proceeds without the flags this build lacks.
-    r = cli_adapters.ClaudeCLIBackend().call(AgentCall(role="r", prompt="p", model="m", max_turns=1, tools=[]))
-    cmd = _model_cmds(calls)[0][0]
-    assert "--tools" not in cmd and "--max-turns" not in cmd and not r.errored
-    assert r.metadata["max_turns"] == 1 and r.metadata["tools"] == []
-    # and the no-tools form is refused on such a build (WP3)
-    calls.clear()
-    r2 = cli_adapters.ClaudeCLIBackend().call(AgentCall(role="r", prompt="p", model="m", tools=None))
-    assert r2.errored and "--tools" in r2.error and _model_cmds(calls) == []
-
-
-def test_claude_adapter_treats_is_error_envelope_as_errored(monkeypatch):
-    calls: list = []
-    _fake_claude(monkeypatch, help_text="", calls=calls, envelope={
-        "type": "result", "subtype": "error_max_turns", "is_error": True,
-        "result": "Reached max turns (1)", "total_cost_usd": 0.02,
-        "usage": {"input_tokens": 5, "output_tokens": 1},
-    })
-    r = cli_adapters.ClaudeCLIBackend().call(
-        AgentCall(role="r", prompt="p", model="m", schema={"type": "object", "properties": {}}))
-    assert r.errored and r.parsed is None
-    assert "is_error" in r.error and "max turns" in r.error.lower()
-    assert r.cost_usd == 0.02 and r.input_tokens == 5
-
-
-def test_claude_adapter_runs_in_a_scratch_cwd_never_the_process_cwd(monkeypatch, tmp_path):
-    calls: list = []
-    _fake_claude(monkeypatch, help_text="", calls=calls, envelope={"structured_output": {"a": 1}})
-    be = cli_adapters.ClaudeCLIBackend()
-    be.call(AgentCall(role="r", prompt="p", model="m"))
-    be.call(AgentCall(role="r", prompt="p", model="m", cwd=tmp_path / "run" / "scratch"))
-    (_, kw_default), (_, kw_explicit) = _model_cmds(calls)
-    assert kw_default["cwd"] and Path(kw_default["cwd"]).resolve() != REPO.resolve()
-    assert Path(kw_default["cwd"]).name.startswith("blitz-claude-")
-    assert Path(kw_explicit["cwd"]) == tmp_path / "run" / "scratch"
-    assert (tmp_path / "run" / "scratch").is_dir()
 
 
 def test_codex_adapter_runs_in_a_scratch_cwd_never_the_process_cwd(monkeypatch, tmp_path):

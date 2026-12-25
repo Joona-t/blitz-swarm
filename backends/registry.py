@@ -358,7 +358,6 @@ def _ensure_builtins() -> None:
     if _BUILTINS_REGISTERED:
         return
     from backends.adapters.cli import (
-        ClaudeCLIBackend,
         CodexLocalBackend,
         GeminiCLIBackend,
     )
@@ -382,16 +381,6 @@ def _ensure_builtins() -> None:
             ephemeral=bool(kw.get("ephemeral", True)),
         ),
         aliases=("codex",),
-        replace=True,
-    )
-    register_backend(
-        "claude_cli",
-        lambda **kw: ClaudeCLIBackend(
-            backend_id=kw.get("backend_id", "claude"),
-            model=kw.get("model") or None,
-            reasoning_effort=kw.get("reasoning_effort") or None,
-        ),
-        aliases=("claude",),
         replace=True,
     )
     register_backend(

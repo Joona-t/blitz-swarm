@@ -41,7 +41,7 @@ from backends.models import (
     resolve_model,
 )
 from backends.adapters.acp import ACPBackend
-from backends.adapters.cli import ClaudeCLIBackend, CodexLocalBackend, GeminiCLIBackend
+from backends.adapters.cli import CodexLocalBackend, GeminiCLIBackend
 from backends.adapters.generic_cli import GenericCLIBackend
 from backends.adapters.ollama import OllamaHTTPBackend
 from backends.adapters.openai_http import OpenAIHTTPBackend
@@ -98,7 +98,6 @@ __all__ = [
     "pricing_for",
     "resolve_model",
     "ACPBackend",
-    "ClaudeCLIBackend",
     "CodexLocalBackend",
     "GeminiCLIBackend",
     "GenericCLIBackend",

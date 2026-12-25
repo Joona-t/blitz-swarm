@@ -35,7 +35,7 @@ default = "alpha"
 fallback = ["beta"]
 
 [backend.providers.alpha]
-adapter = "claude_cli"
+adapter = "codex_cli"
 reasoning_effort = "high"
 [backend.providers.alpha.tiers]
 fast = "alpha-fast"
@@ -245,15 +245,11 @@ def test_list_models_rows_and_error_rows(cfg):
 # ---------------------------------------------------------------------------
 
 
-def test_shipped_blitz_toml_claude_deep_tier_is_fable():
+def test_shipped_blitz_toml_resolves_all_providers_cleanly():
     cfg = load_config(ROOT / "blitz.toml")
-    planner = resolve_model("planner", "claude", cfg)
-    assert planner.model == "fable"
+    planner = resolve_model("planner", "codex", cfg)
     assert planner.tier == "deep"
-    assert planner.effort == "max"
-    assert resolve_model("executor", "claude", cfg).tier == "fast"
-    assert resolve_model("verifier", "claude", cfg).model == "fable"
-    assert resolve_model("synthesizer", "claude", cfg).model == "fable"
+    assert resolve_model("executor", "gemini", cfg).tier == "fast"
     assert resolve_model("researcher", "codex", cfg).tier == "standard"
     # every shipped provider resolves every configured role (or is an explicit error row)
     for backend_id in cfg.backend.providers:
@@ -265,7 +261,7 @@ def test_shipped_mythos_toml_uses_tiers_not_model_names():
     import tomllib
     raw = tomllib.loads((ROOT / "mythos.toml").read_text(encoding="utf-8"))
     assert raw["models"] == {
-        "backend": "claude",   # Mythos-mode default provider (overridable by --backend)
+        "backend": "",   # inherits blitz.toml [backend] default (overridable by --backend)
         "planner_model": "deep", "executor_model": "fast", "verifier_model": "deep",
     }
     assert raw["policies"]["token_ceiling"] == 2_000_000

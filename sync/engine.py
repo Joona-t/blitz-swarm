@@ -50,8 +50,33 @@ from sync.metrics import compute_effective_diversity, compute_evidence_alignment
 from sync.state import ClaimNode, SyncBlackboard
 
 _HANDLE_RE = re.compile(r"\[S(\d+)\]")
-_RETRACT_RE = re.compile(r"\b(?:retract(?:ed|ing)?|withdraw(?:n|ing)?|cannot verify|unsupport(?:ed|able))\b", re.I)
+_EXPLICIT_RETRACT_TAG_RE = re.compile(r"\[RETRACT\]", re.I)
+_NEGATED_RETRACT_RE = re.compile(
+    r"\b(?:not|do\s+not|don['’]t|won['’]t|never|decline\s+to|refuse\s+to|without)\s+"
+    r"(?:retract(?:ing|ed)?|withdraw(?:ing|n)?)\b",
+    re.I,
+)
+_AFFIRMATIVE_RETRACT_RE = re.compile(
+    r"(?:\b(?:i|we)\s+(?:hereby\s+)?(?:retract|withdraw)\b|(?:^|\n)\s*retract(?:ed|ing)?\s*:)",
+    re.I,
+)
 _SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?])\s+")
+
+
+def _is_explicit_retraction(text: str, confidence: float) -> bool:
+    """Detect intentional claim withdrawal without false positives on negated prose.
+
+    Live pilot fix (2026-12-25): researchers who wrote 'I am not retracting the claim'
+    or 'cannot verify from [S1]; keeping [UNVERIFIED]' were previously misclassified
+    as retractions by a bare substring match.
+    """
+    if confidence < 0.35:
+        return True
+    if _EXPLICIT_RETRACT_TAG_RE.search(text):
+        return True
+    if _NEGATED_RETRACT_RE.search(text):
+        return False
+    return bool(_AFFIRMATIVE_RETRACT_RE.search(text))
 
 
 @dataclass
@@ -404,6 +429,7 @@ async def run_sync_swarm(
                 guard.seed_verified_claims(g_info["verified_claims"], round_n=0)
 
         out = orch._apply_guard(guard, [out], agent_cycles[agent.id])[0]
+        out["_sync_kind"] = "initial_research"
         await board.record_agent_output(agent.id, out)
         all_live_outputs.append(out)
 
@@ -468,8 +494,10 @@ async def run_sync_swarm(
             defend_task = (
                 f"Respond to live peer challenges on: {topic}\n\n"
                 f"Challenges targeting YOUR claims:\n{ch_lines}\n\n"
-                "For each challenged claim, either supply explicit inline [S#] evidence and a refined "
-                "statement, OR explicitly state 'retract' if the claim cannot be supported."
+                "For each challenged claim, supply explicit inline [S#] evidence or a refined "
+                "statement (keeping honest [UNVERIFIED] tags when accurate background knowledge "
+                "lacks a primary source), OR include the exact tag [RETRACT] ONLY if the claim "
+                "is false and should be withdrawn."
             )
             resp = await _call_bounded(agent, "\n\n".join(p for p in (ev_ctx, sync_ctx) if p), defend_task)
             if grounding_enabled and not resp.get("_error"):
@@ -481,12 +509,13 @@ async def run_sync_swarm(
                     offline=bool(runtime_cfg.grounding.offline) if citation_fetch is None else False,
                 )
             resp = orch._apply_guard(guard, [resp], agent_cycles[agent.id])[0]
+            resp["_sync_kind"] = "challenge_response"
             await board.record_agent_output(agent.id, resp)
             all_live_outputs.append(resp)
 
             if not resp.get("_error") and not resp.get("_blocked"):
                 resp_text = str(resp.get("findings") or "")
-                retracted = bool(_RETRACT_RE.search(resp_text)) or float(resp.get("confidence") or 0.0) < 0.35
+                retracted = _is_explicit_retraction(resp_text, float(resp.get("confidence") or 0.0))
                 extracted_kps = _extract_claims_from_output(
                     resp, evidence_store=evidence_store if grounding_enabled else None,
                 )
@@ -711,10 +740,22 @@ async def run_sync_swarm(
     avg_conf = (sum(float(v.get("confidence", 0.0)) for v in votes_list) / len(votes_list)) if votes_list else 0.0
     mc.record_consensus_state("sync_live", ready_count, len(votes_list), avg_conf)
 
+    # Record quality_judge numeric scores into metrics.jsonl (parity with consensus mode)
+    latest_judge_avg: float | None = None
+    for jo in all_live_outputs:
+        if jo.get("role") == "quality_judge" and not jo.get("_error") and jo.get("coverage_score") is not None:
+            mc.record_quality_scores(jo)
+            dims = [
+                float(jo[k]) for k in ("coverage_score", "accuracy_score", "clarity_score", "depth_score")
+                if isinstance(jo.get(k), (int, float))
+            ]
+            if dims:
+                latest_judge_avg = sum(dims) / len(dims)
+
     diversity = compute_effective_diversity(board)
     alignment = compute_evidence_alignment(board)
     tri_verdict = tri_state_decision(
-        score=avg_conf * 10.0,
+        score=latest_judge_avg if latest_judge_avg is not None else avg_conf * 10.0,
         confidence=avg_conf,
         grounding_ratio=alignment.grounded_claim_ratio if grounding_enabled else alignment.verified_claim_ratio,
         has_fabricated_citations=False,
@@ -730,6 +771,12 @@ async def run_sync_swarm(
     # --- FINALIZE: Synthesize from the converged ClaimGraph + EvidenceStore ---
     mc.start_round("synthesis")
     researcher_outputs = [o for o in selected_outputs if o.get("role") == "researcher" and not o.get("_error")]
+    primary_researcher_outputs = [
+        o for o in researcher_outputs if o.get("_sync_kind") != "challenge_response"
+    ] or researcher_outputs
+    challenge_response_outputs = [
+        o for o in researcher_outputs if o.get("_sync_kind") == "challenge_response"
+    ]
     eval_outputs = [o for o in selected_outputs if o.get("role") in ("critic", "fact_checker", "quality_judge")]
 
     synth_context = board.render_sync_context(
@@ -746,10 +793,10 @@ async def run_sync_swarm(
     if not consensus_reached:
         synth_task += f"\n\nNote: Swarm stopped via '{convergence_reason}' without full consensus."
 
-    if selector_enabled and len(researcher_outputs) >= 2:
+    if selector_enabled and len(primary_researcher_outputs) >= 2:
         synth_out = await orch._run_selector_synthesis(
             topic=topic,
-            researcher_outputs=researcher_outputs,
+            researcher_outputs=primary_researcher_outputs,
             guard=guard,
             backend=rt_backend,
             cfg=runtime_cfg,
@@ -757,7 +804,7 @@ async def run_sync_swarm(
             provider=provider,
             sandbox=resolved_sandbox,
             scratch_dir=scratch_dir,
-            feedback_outputs=eval_outputs,
+            feedback_outputs=eval_outputs + challenge_response_outputs,
             warning="" if consensus_reached else f"Stopped via {convergence_reason} without full consensus.",
         )
         synth_outputs = orch._apply_guard(guard, [synth_out], effective_cycles + 1)

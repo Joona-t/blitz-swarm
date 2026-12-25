@@ -1,13 +1,13 @@
-# Models, tiers and providers (v0.3.0)
+# Models, tiers and providers (v0.6.0)
 
-How Blitz-Swarm decides which model runs which role, and how to plug in a new provider without touching code. Everything below was read from the code at commit 36767cd; the command outputs are pasted verbatim from runs on 2026-10-11 (none of them invokes a model).
+How Blitz-Swarm decides which model runs which role, and how to plug in a new provider without touching code.
 
 ## 1. The contract
 
 - **Code names roles and tiers.** Roles: `researcher`, `critic`, `fact_checker`, `quality_judge`, `synthesizer`, `judge`, `planner`, `executor`, `verifier`, `memory_ops`, `guard` (plus `*` for anything else). Tiers are abstract strings; the shipped config uses `fast`, `standard`, `deep`.
 - **Config maps the two.** `blitz.toml [models]` maps role → tier; `[backend.providers.<id>.tiers]` maps tier → the provider's native model string; `[backend.providers.<id>.effort]` optionally maps tier → effort.
 - **One resolver.** `backends.models.resolve_model(role, backend_id, cfg, override=None, *, tier=None)` returns `ResolvedModel(model, tier, effort, backend_id, source)` (`backends/models.py`, `resolve_model`). Every call site in the repo goes through it: `orchestrator.py` (`_resolved_for_agent`, judge/selector/guard tiers), `agents.py` (planner tier), `mythos/_invoke.py`, `mechanisms/*` (model injected by caller), `metrics.py` (pricing), `jobs/*`, `mythos-bench/*`, `heterogeneity/cli_router.py`.
-- **No literal model names in code.** `tests/test_no_hardcoded_models.py` greps every non-test `.py`/`.toml` except `blitz.toml` and `mythos.toml` and fails on `opus|sonnet|haiku|fable|gpt-*|claude-*|gemini-*|qwen*|llama*`. `docs/` is not scanned, which is why this file can name models.
+- **No literal model names in code.** `tests/test_no_hardcoded_models.py` greps every non-test `.py`/`.toml` except `blitz.toml` and `mythos.toml` and fails on model name literals. `docs/` is not scanned, which is why this file can name models.
 
 ## 2. Resolution order
 
@@ -15,48 +15,23 @@ From `backends/models.py:9-21`, applied per role:
 
 | # | Source | Example |
 |---|---|---|
-| 1 | CLI `--model <model\|tier>` or env `BLITZ_MODEL` | `--model deep` → the backend's `deep` tier; `--model claude-fable-5-1` → taken verbatim |
-| 2 | env `BLITZ_MODEL_<ROLE>` (role upper-cased, non-alphanumerics → `_`) | `BLITZ_MODEL_PLANNER=opus` |
+| 1 | CLI `--model <model\|tier>` or env `BLITZ_MODEL` | `--model deep` → the backend's `deep` tier; `--model gpt-6.1-sol` → taken verbatim |
+| 2 | env `BLITZ_MODEL_<ROLE>` (role upper-cased, non-alphanumerics → `_`) | `BLITZ_MODEL_PLANNER=gemini-2.5-pro` |
 | 2b | explicit `tier=` request — strict: an undefined tier raises | `mythos.toml [models] planner_model = "deep"` |
 | 3 | `[models].<role>` → tier → `[backend.providers.<id>.tiers].<tier>` | `synthesizer = "deep"` |
 | 4 | `[models].default` → tier → provider tiers | `default = "standard"` |
 | 5 | provider legacy single `model` key | `[backend.providers.x] model = "..."` |
 | 6 | `ModelResolutionError` naming role, backend and tier | never a silent default |
 
-Effort: `[backend.providers.<id>.effort].<tier>` if set, else the provider-wide `reasoning_effort`, else none. The Claude adapter forwards it as `--effort`; the Codex adapter maps it to `-c model_reasoning_effort=`.
+Effort: `[backend.providers.<id>.effort].<tier>` if set, else the provider-wide `reasoning_effort`, else none. The Codex adapter maps it to `-c model_reasoning_effort=`.
 
 ### Backend selection
 
-- Consensus mode: `--backend <id>` / `BLITZ_BACKEND` > `blitz.toml [backend] default` (`claude` as shipped since 2026-11-11).
-- Mythos mode: `--backend` / `BLITZ_BACKEND` > `mythos.toml [models] backend` (`"claude"` as shipped) > `blitz.toml [backend] default` (`mythos/_invoke.py:55-70`).
+- Consensus & Sync modes: `--backend <id>` / `BLITZ_BACKEND` > `blitz.toml [backend] default` (`codex` as shipped).
+- Mythos mode: `--backend` / `BLITZ_BACKEND` > `mythos.toml [models] backend` (`""` inherits `blitz.toml [backend] default`).
 - `[backend] fallback = [...]`: on an errored result of the "unavailable" class (CLI missing, server down, rate-limited) the first available fallback provider is called **once**, with the model re-resolved for *that* provider through its own tier table (`backends/registry.py`, `FallbackBackend`). Timeouts and schema failures never fall back. The result carries `fallback_used=True`.
 
 ## 3. What the shipped config resolves to
-
-(Regenerated 2026-11-04 on v0.4: the table gained a `provider` column, `[models] <role>_provider` pins route a role elsewhere, and a model-free capability table follows.)
-
-`python orchestrator.py --list-models --backend claude`:
-
-```
-Resolved models for backend='claude' (default tier='standard')
-role            provider    tier      model                       effort  source
-critic          claude      standard  sonnet                      high    tier
-executor        claude      fast      haiku                       high    tier
-fact_checker    claude      standard  sonnet                      high    tier
-guard           claude      fast      haiku                       high    tier
-judge           claude      standard  sonnet                      high    tier
-memory_ops      claude      fast      haiku                       high    tier
-planner         claude      deep      fable                       max     tier
-quality_judge   claude      standard  sonnet                      high    tier
-researcher      claude      standard  sonnet                      high    tier
-synthesizer     claude      deep      fable                       max     tier
-verifier        claude      deep      fable                       max     tier
-*               claude      standard  sonnet                      high    default_tier
-Override: --model <model|tier>, env BLITZ_MODEL, env BLITZ_MODEL_<ROLE>; '*' = any role not listed under [models].
-
-Provider capabilities (schema | tools | cost | effort | max_turns):
-  claude      native    allowlist  reported  yes     yes
-```
 
 `python orchestrator.py --list-models --backend codex`:
 
@@ -81,7 +56,30 @@ Provider capabilities (schema | tools | cost | effort | max_turns):
   codex       native    sandbox    priced    yes     no
 ```
 
-`python orchestrator.py "x" --mode mythos --dry-run` (no flags → `mythos.toml` picks `claude`):
+`python orchestrator.py --list-models --backend gemini`:
+
+```
+Resolved models for backend='gemini' (default tier='standard')
+role            provider    tier      model                       effort  source
+critic          gemini      standard  gemini-2.5-pro              -       tier
+executor        gemini      fast      gemini-2.5-flash            -       tier
+fact_checker    gemini      standard  gemini-2.5-pro              -       tier
+guard           gemini      fast      gemini-2.5-flash            -       tier
+judge           gemini      standard  gemini-2.5-pro              -       tier
+memory_ops      gemini      fast      gemini-2.5-flash            -       tier
+planner         gemini      deep      gemini-2.5-pro              -       tier
+quality_judge   gemini      standard  gemini-2.5-pro              -       tier
+researcher      gemini      standard  gemini-2.5-pro              -       tier
+synthesizer     gemini      deep      gemini-2.5-pro              -       tier
+verifier        gemini      deep      gemini-2.5-pro              -       tier
+*               gemini      standard  gemini-2.5-pro              -       default_tier
+Override: --model <model|tier>, env BLITZ_MODEL, env BLITZ_MODEL_<ROLE>; '*' = any role not listed under [models].
+
+Provider capabilities (schema | tools | cost | effort | max_turns):
+  gemini      validate  none       unknown   no      no
+```
+
+`python orchestrator.py "x" --mode mythos --dry-run`:
 
 ```
 MYTHOS DRY RUN — x
@@ -90,13 +88,13 @@ Config:
   planner_model     = deep  (tier)
   executor_model    = fast  (tier)
   verifier_model    = deep  (tier)
-  resolved          = planner=fable (claude:deep, effort=max) | executor=haiku (claude:fast, effort=high) | verifier=fable (claude:deep, effort=max)
+  resolved          = planner=gpt-6.1-sol (codex:deep, effort=medium) | executor=gpt-6.1-sol (codex:fast, effort=medium) | verifier=gpt-6.1-sol (codex:deep, effort=medium)
   max_replans       = 3
   max_executors     = 8
   cost_ceiling_usd  = 5.0
   token_ceiling     = 2000000
   output_dir        = ./output/mythos
-  backend           = claude
+  backend           = codex
   sandbox           = read-only
 
 No CLI calls will be made. Use without --dry-run to execute.

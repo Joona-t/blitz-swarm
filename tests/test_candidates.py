@@ -235,21 +235,20 @@ def test_live_parses_fenced_json_and_validates(monkeypatch, md_paths):
     # Exactly ONE CLI call with the contract argv and the given timeout.
     assert len(calls) == 1
     argv, kwargs = calls[0]
-    assert argv[0] == "claude" and argv[1] == "-p"
-    # v0.3.0: the model is the `candidate_extractor` role tier on the claude
-    # provider (blitz.toml [models] -> [backend.providers.claude.tiers]).
+    assert argv[:2] == ["codex", "exec"]
     from backends.models import resolve_model
     from config import load_config
-    expected_model = resolve_model("candidate_extractor", "claude", load_config()).model
-    assert argv[3:] == [
-        "--output-format", "text",
+    expected_model = resolve_model("candidate_extractor", "codex", load_config()).model
+    assert argv[2:-1] == [
+        "--skip-git-repo-check",
+        "--sandbox", "read-only",
+        "-c", 'approval_policy="never"',
         "--model", expected_model,
-        "--disallowedTools", "Bash,Edit,Write,Read,Task,WebFetch,WebSearch",
     ]
     assert kwargs.get("timeout") == 77
 
     # ONE prompt over all docs: paths + contents + the no-prose instruction.
-    prompt = argv[2]
+    prompt = argv[-1]
     assert all(p in prompt for p in md_paths)
     assert "UNIQUE_TOKEN_A" in prompt and "UNIQUE_TOKEN_B" in prompt
     assert "no prose" in prompt.lower() and "json array" in prompt.lower()
@@ -266,7 +265,7 @@ def test_live_prompt_truncates_each_doc(monkeypatch, tmp_path: Path):
     big.write_text("A" * (cand._TRUNCATE_CHARS + 100) + "TAIL_MARKER")
     calls = _fake_run(monkeypatch, stdout="[]")
     cand.extract_candidates([str(big)], 3)
-    prompt = calls[0][0][2]
+    prompt = calls[0][0][-1]
     assert "TAIL_MARKER" not in prompt
 
 
@@ -314,7 +313,7 @@ def test_live_missing_cli_returns_empty(monkeypatch, md_paths, capsys):
 
 def test_live_unknown_backend_returns_empty(md_paths, capsys):
     # Autouse tripwire still active: proves NO subprocess call is attempted.
-    assert cand.extract_candidates(md_paths, 5, backend="codex") == []
+    assert cand.extract_candidates(md_paths, 5, backend="unsupported-cli") == []
     assert "unknown backend" in capsys.readouterr().err
 
 

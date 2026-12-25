@@ -77,7 +77,7 @@ def _fake_citation_fetch(url: str, method: str = "GET") -> tuple[int, str]:
 class _FaultInjectionBackend:
     """Scripted backend injecting specific adversarial faults per role."""
 
-    backend_id = "claude"
+    backend_id = "codex"
 
     def __init__(self, *, degrade_round2: bool = False):
         self.calls: list[AgentCall] = []
@@ -178,7 +178,7 @@ class _FaultInjectionBackend:
             parsed = {"winner": "a", "rationale": "ok"}
 
         return AgentResult(
-            backend_id="claude", model=call.model, text=json.dumps(parsed),
+            backend_id="codex", model=call.model, text=json.dumps(parsed),
             raw_stdout=json.dumps(parsed), parsed=parsed, elapsed_s=0.01,
             cost_usd=0.005, input_tokens=100, output_tokens=50,
         )
@@ -219,7 +219,7 @@ def test_fault_injection_end_to_end_catches_fabricated_citations_cruxes_blind_ev
         max_rounds=2,
         use_redis=False,
         use_llm_plan=False,
-        backend_id="claude",
+        backend_id="codex",
         grounding_fetch=_fake_grounding_fetch,
         citation_fetch=_fake_citation_fetch,
     ))
@@ -280,7 +280,7 @@ def test_fault_injection_overthinking_collapse_triggers_best_round_return(monkey
         max_rounds=3,
         use_redis=False,
         use_llm_plan=False,
-        backend_id="claude",
+        backend_id="codex",
         grounding_fetch=_fake_grounding_fetch,
         citation_fetch=_fake_citation_fetch,
     ))
@@ -294,7 +294,7 @@ def test_fault_injection_overthinking_collapse_triggers_best_round_return(monkey
 
 def test_grounded_b1g_bench_arm_retrieves_evidence_and_appends_bibliography(tmp_path):
     class _FakeGen:
-        backend_id = "claude"
+        backend_id = "codex"
 
         def __init__(self):
             self.prompts: list[str] = []
@@ -302,7 +302,7 @@ def test_grounded_b1g_bench_arm_retrieves_evidence_and_appends_bibliography(tmp_
         def call(self, call: AgentCall):
             self.prompts.append(call.prompt)
             return AgentResult(
-                backend_id="claude", model=call.model,
+                backend_id="codex", model=call.model,
                 text="Grounded report citing [S1] on synthesis errors.",
                 raw_stdout="", parsed=None, elapsed_s=0.05, cost_usd=0.01,
                 input_tokens=100, output_tokens=500,
@@ -315,7 +315,7 @@ def test_grounded_b1g_bench_arm_retrieves_evidence_and_appends_bibliography(tmp_
         run_dir=tmp_path / "b1g_run",
         cfg=cfg,
         backend=fake_be,
-        backend_id="claude",
+        backend_id="codex",
         output_token_budget=1000,
         grounding_fetch=_fake_grounding_fetch,
     )

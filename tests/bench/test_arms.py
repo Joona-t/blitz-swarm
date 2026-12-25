@@ -389,3 +389,66 @@ def test_tier_budgets_prefer_finished_generation_tokens(tmp_path):
         {"prompt_id": "s001", "output_tokens": 1468886, "finished_generation_output_tokens": 400000,
          "error": None, "timeout": False}) + "\n", encoding="utf-8")
     assert tier_budgets(tmp_path, slate) == {tier: 400000}
+
+
+def test_sync_arm_wraps_run_sync_swarm_and_preflight_checks_sync_and_b1g(tmp_path, cfg, monkeypatch):
+    import sync.engine as sync_engine
+    from bench.arms import ARMS
+    from bench.preflight import run_preflight
+    from bench.runner import BenchConfig
+
+    assert "SYNC" in ARMS and "B1G" in ARMS
+    fake_out = tmp_path / "sync_out.md"
+    fake_out.write_text("# Sync Report\n\nContent.", encoding="utf-8")
+    seen = {}
+
+    async def fake_run_sync(topic, **kwargs):
+        seen["topic"] = topic
+        seen.update(kwargs)
+        return type("Summary", (), {"filepath": fake_out})()
+
+    monkeypatch.setattr(sync_engine, "run_sync_swarm", fake_run_sync)
+    arm_fn = make_arm("SYNC", None)
+    got = asyncio.run(arm_fn(TOPIC, max_rounds=2, use_redis=False, backend_id="gen"))
+    assert got == fake_out
+    assert seen["topic"] == TOPIC and seen["max_cycles"] == 2 and seen["backend_id"] == "gen"
+
+    # Preflight validates SYNC roles and B1G compute-matched budget
+    assert run_preflight(BenchConfig(slate_path=Path("x"), arm="SYNC", citations="off"),
+                         blitz_cfg=cfg, which=lambda b: "/bin/" + b) == []
+    missing_sync = run_preflight(BenchConfig(slate_path=Path("x"), arm="SYNC", citations="off"),
+                                 blitz_cfg=cfg, which=lambda b: None)
+    assert any("gen-tool" in m for m in missing_sync)
+    no_b1g_budget = run_preflight(BenchConfig(slate_path=Path("x"), arm="B1G", citations="off"),
+                                  blitz_cfg=cfg, which=lambda b: "/bin/" + b)
+    assert any("B1G has no budget" in m for m in no_b1g_budget)
+
+
+def test_runner_copies_report_and_sync_trace_and_reads_invocations(tmp_path):
+    import time
+    from bench import load_slate
+    from bench.runner import BenchConfig, run_one_prompt
+
+    slate = load_slate(Path(__file__).resolve().parents[2] / "bench" / "slate_v1.toml")
+    prompt = slate.by_id("s001")
+    metrics_path = tmp_path / "metrics.jsonl"
+    out_md = tmp_path / "sync_report.md"
+    out_md.write_text("# SQLite WAL\n\nWAL file structure and checkpointing.", encoding="utf-8")
+    out_md.with_suffix(".sync_trace.json").write_text(json.dumps({"diversity": {"n_effective": 2.0}}), encoding="utf-8")
+
+    async def fake_sync_swarm(topic, **_kw):
+        metrics_path.write_text(json.dumps({
+            "run_id": "sync_1", "topic": topic, "timestamp": time.time() + 1.0,
+            "total_agent_invocations": 6, "total_output_tokens": 1200,
+            "finished_generation_output_tokens": 900, "total_cost_usd": 0.12,
+            "consensus_reached": True, "rounds_to_consensus": 1,
+        }) + "\n", encoding="utf-8")
+        return out_md
+
+    run_dir = tmp_path / "run_sync"
+    run_dir.mkdir()
+    cfg = BenchConfig(slate_path=Path("x"), arm="SYNC", citations="off")
+    row = asyncio.run(run_one_prompt(prompt, cfg, run_dir, swarm_fn=fake_sync_swarm, metrics_path=metrics_path))
+    assert row.arm == "SYNC" and row.calls == 6 and row.finished_generation_output_tokens == 900
+    assert (run_dir / "reports" / "s001.md").exists()
+    assert json.loads((run_dir / "reports" / "s001.sync_trace.json").read_text())["diversity"]["n_effective"] == 2.0

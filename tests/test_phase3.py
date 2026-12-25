@@ -455,11 +455,11 @@ def test_router_routes_to_specified_cli():
 
 
 def test_router_falls_back_when_target_missing():
-    claude = _FakeAdapter("claude")
-    table = [RouteEntry(domain="*", role="researcher", cli_id="codex")]
-    router = CLIRouter(table, adapters=[claude])  # no codex
+    codex = _FakeAdapter("codex")
+    table = [RouteEntry(domain="*", role="researcher", cli_id="gemini")]
+    router = CLIRouter(table, adapters=[codex])  # no gemini
     result = router.route("researcher", "general", "test")
-    assert result.cli_id == "claude"
+    assert result.cli_id == "codex"
     assert result.fallback_used is True
 
 

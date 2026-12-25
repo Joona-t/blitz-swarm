@@ -77,7 +77,7 @@ class BenchConfig:
     max_rounds: int = 4
     use_redis: bool = False
     seed: int = 42
-    backend_id: str | None = None  # swarm backend (e.g. "claude"); None = blitz default
+    backend_id: str | None = None  # swarm backend (e.g. "codex"); None = blitz default
     started_utc: str = ""
     git_sha: str = ""
     # Phase 1 (2026-11-11): comparison arms and metrics that can lose.
@@ -493,6 +493,23 @@ async def run_one_prompt(
             md = out_path.read_text(encoding="utf-8")
         except OSError:
             md = ""
+        # Copy the report (and any v0.5/v0.6 sidecar telemetry) into run_dir/reports
+        # so bench.compare can always re-score committed S / SYNC runs cleanly.
+        if md:
+            try:
+                reports_dir = run_dir / "reports"
+                reports_dir.mkdir(parents=True, exist_ok=True)
+                dest_md = reports_dir / f"{prompt.id}.md"
+                if not dest_md.exists():
+                    dest_md.write_text(md, encoding="utf-8")
+                for suffix in (".sync_trace.json", ".audit.json", ".evidence.json"):
+                    src_sidecar = out_path.with_suffix(suffix)
+                    if src_sidecar.exists():
+                        (reports_dir / f"{prompt.id}{suffix}").write_text(
+                            src_sidecar.read_text(encoding="utf-8"), encoding="utf-8",
+                        )
+            except OSError:
+                pass
 
     # ---- G6 / bench-01: MAST failure-mode detectors (rule-based, no LLM) --
     # detect_all() needs per-agent round outputs (list[list[dict]]). They come
@@ -557,7 +574,7 @@ async def run_one_prompt(
         mast_flags=flags,
         mast_detectors_ran=detectors_ran,
         arm=cfg.arm,
-        calls=int(record.get("calls", 0) or 0) if record else 0,
+        calls=int(record.get("calls") or record.get("total_agent_invocations") or 0) if record else 0,
         generation_output_tokens=int(
             record.get("generation_output_tokens", record.get("total_output_tokens", 0)) or 0
         ) if record else 0,
@@ -956,7 +973,7 @@ async def run_bench(
     if swarm_fn is None:
         # Lazy imports: only require the orchestrator / backends when running live.
         from bench.arms import ArmContext, make_arm, prompt_key, tier_budgets
-        if cfg.arm != "S":
+        if cfg.arm not in ("S", "SYNC"):
             from backends import make_role_router
             from config import load_config
             blitz_cfg = load_config()
@@ -1092,6 +1109,8 @@ async def run_bench(
 def main():
     import argparse
 
+    from bench.arms import ARMS
+
     ap = argparse.ArgumentParser(description="Blitz-Swarm bench runner")
     ap.add_argument("--slate", default=str(BENCH_ROOT / "slate_v1.toml"))
     ap.add_argument("--filter-id", action="append", default=[], dest="filter_ids")
@@ -1104,10 +1123,12 @@ def main():
     ap.add_argument("--per-prompt-timeout", type=int, default=3600)
     ap.add_argument("--seed", type=int, default=42)
     ap.add_argument("--use-redis", action="store_true")
+    ap.add_argument("--backend", default=None,
+                    help="provider id from blitz.toml (default: blitz.toml [backend].default)")
     ap.add_argument("--baseline", default=None,
                     help="earlier bench run dir to pair against (paired t / Cohen's d in stats.md)")
-    ap.add_argument("--arm", default="S", choices=["S", "B0", "B1", "B2", "B3"],
-                    help="S swarm | B0 one call | B1 self-revising agent | B2 best-of-N | B3 merge-of-N")
+    ap.add_argument("--arm", default="S", choices=list(ARMS),
+                    help="S consensus swarm | SYNC v0.6 live sync swarm | B0 one call | B1 self-refine | B1G grounded self-refine | B2 best-of-N | B3 merge-of-N")
     ap.add_argument("--output-token-budget", type=int, default=0,
                     help="B1: keep revising until this many output tokens were generated (3-9 calls)")
     ap.add_argument("--budget-from", default="",
@@ -1137,6 +1158,7 @@ def main():
         max_rounds=args.max_rounds,
         use_redis=args.use_redis,
         seed=args.seed,
+        backend_id=args.backend,
         arm=args.arm,
         output_token_budget=args.output_token_budget,
         budget_from=args.budget_from,

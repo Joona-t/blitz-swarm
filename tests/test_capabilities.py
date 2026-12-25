@@ -19,7 +19,7 @@ from backends import (
     check_requirements,
     implied_requirements,
 )
-from backends.adapters.cli import ClaudeCLIBackend, CodexLocalBackend, GeminiCLIBackend
+from backends.adapters.cli import CodexLocalBackend, GeminiCLIBackend
 from backends.adapters.generic_cli import GenericCLIBackend
 from backends.adapters.ollama import OllamaHTTPBackend
 from backends.adapters.openai_http import OpenAIHTTPBackend
@@ -53,7 +53,7 @@ class _Recorder:
 
 
 def test_every_builtin_adapter_declares_the_three_policies():
-    for adapter in (CodexLocalBackend(), ClaudeCLIBackend(), GeminiCLIBackend(),
+    for adapter in (CodexLocalBackend(), GeminiCLIBackend(),
                     GenericCLIBackend(command=["tool", "{model}"]), OllamaHTTPBackend(),
                     OpenAIHTTPBackend(base_url="http://127.0.0.1:1")):
         caps = adapter.capabilities
@@ -63,13 +63,13 @@ def test_every_builtin_adapter_declares_the_three_policies():
 
 
 def test_requirement_vocabulary_matches_adapter_facts():
-    claude = ClaudeCLIBackend().capabilities
+    codex = CodexLocalBackend().capabilities
     gemini = GeminiCLIBackend().capabilities
-    assert check_requirements(AgentCall(role="r", prompt="p", requires=frozenset({"schema:native", "no_tools", "cost:reported"})), claude) == []
+    assert check_requirements(AgentCall(role="r", prompt="p", requires=frozenset({"schema:native", "no_tools", "cost"})), codex) == []
     assert check_requirements(AgentCall(role="r", prompt="p", requires=frozenset({"schema:native"})), gemini) == ["schema:native"]
     assert check_requirements(AgentCall(role="r", prompt="p", requires=frozenset({"no_tools"})), gemini) == ["no_tools"]
     # an unknown word never passes
-    assert check_requirements(AgentCall(role="r", prompt="p", requires=frozenset({"telepathy"})), claude) == ["telepathy"]
+    assert check_requirements(AgentCall(role="r", prompt="p", requires=frozenset({"telepathy"})), codex) == ["telepathy"]
     # no capabilities object meets nothing
     assert check_requirements(AgentCall(role="r", prompt="p", requires=frozenset({"schema"})), None) == ["schema"]
 

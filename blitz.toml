@@ -37,8 +37,8 @@ persona_critics = false
 # A judge or critic on a different model family than the researchers is the
 # one provider-layer change the evidence says improves accuracy
 # (docs/audit/2026-11-04/FRONTIER-RESEARCH.md §1-3). Off by default.
-# judge_provider = "claude"
-# critic_provider = "claude"
+# judge_provider = "gemini"
+# critic_provider = "ollama"
 # Role -> tier. Tiers are abstract; providers map them to real model strings below.
 default       = "standard"
 researcher    = "standard"
@@ -54,30 +54,12 @@ memory_ops    = "fast"         # gmemory LLM helpers
 guard         = "fast"         # cascade_guard LLM hooks (when enabled)
 
 [backend]
-default = "claude"       # 2026-11-11: Codex is no longer a provider here (owner decision); the adapter stays for other users
+default = "codex"
 # Leave empty to fail clearly when the default provider is unavailable. Add
-# provider ids like ["claude", "ollama"] to retry ONCE on the next provider
+# provider ids like ["codex", "ollama"] to retry ONCE on the next provider
 # when a call errors for an "unavailable"-class reason (CLI missing, server
 # down, rate-limited). Timeouts and schema failures never fall back.
 fallback = []
-
-# ---------------------------------------------------------------------------
-# Claude Code CLI. Model strings are whatever `claude --model` accepts:
-# aliases (fable / opus / sonnet / haiku) or full ids (claude-fable-5-1).
-# `deep` = Fable 5.1 with effort "max" — this is what Mythos mode runs on.
-# ---------------------------------------------------------------------------
-[backend.providers.claude]
-adapter = "claude_cli"
-reasoning_effort = "high"        # provider-wide default; [effort] overrides per tier
-sandbox = "read-only"
-approval_policy = "never"
-ephemeral = true
-[backend.providers.claude.tiers]
-fast = "haiku"
-standard = "sonnet"
-deep = "fable"                   # Fable 5.1 (alias accepted by claude --model); or "claude-fable-5-1"
-[backend.providers.claude.effort]
-deep = "max"                     # claude --effort {low, medium, high, xhigh, max}
 
 # ---------------------------------------------------------------------------
 # Codex CLI (default backend).
@@ -154,9 +136,9 @@ deep = "mycli-large"
 
 # Optional per-provider pricing, consumed by metrics.py for cost reporting.
 # Absent -> cost is reported as n/a (never 0). USD per million tokens.
-# [backend.providers.claude.pricing."claude-fable-5-1"]
-# input_per_mtok = 15.0
-# output_per_mtok = 75.0
+# [backend.providers.codex.pricing."gpt-6.1-sol"]
+# input_per_mtok = 2.0
+# output_per_mtok = 8.0
 
 [guard]
 enabled = true

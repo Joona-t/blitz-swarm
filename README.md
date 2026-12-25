@@ -2,15 +2,15 @@
 
 **A live, parallel multi-agent research & engineering swarm that runs on the CLIs you already pay for — featuring v0.6 Agentic Synchronisation (CRDT Claim Graph, reactive no-waves event bus, Mythos live contract sync, and a stdlib MCP server), Grounded SOTA consensus mode, and hierarchical G-Memory.**
 
-[![Tests](https://img.shields.io/badge/tests-996_passing_·_17_skipped-brightgreen)](#testing)
+[![Tests](https://img.shields.io/badge/tests-967_passing_·_17_skipped-brightgreen)](#testing)
 [![Version](https://img.shields.io/badge/version-v0.6.0-blue)](CHANGELOG.md)
-[![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+[![License](https://img.shields.io/badge/license-MITNC--1.0-green)](LICENSE)
 
 ---
 
 ## Abstract
 
-Blitz-Swarm is a zero-dependency (stdlib-only core) multi-agent swarm that runs on the local CLIs or open-weight servers you already run (Claude Code, Codex, Gemini, Ollama, vLLM/OpenAI-HTTP, ACP v1, or any argv-template CLI). Nothing calls a paid token API on a default path.
+Blitz-Swarm is a zero-dependency (stdlib-only core) multi-agent swarm that runs on the local CLIs or open-weight servers you already run (Codex, Gemini, Ollama, vLLM/OpenAI-HTTP, ACP v1, or any argv-template CLI via `generic_cli`). Nothing calls a paid token API on a default path.
 
 **v0.6.0 ("Agentic Synchronisation")** brings the founding `BLITZ-SWARM.md` vision (*"No waves. All agents live. Shared live blackboard."*) to life on top of v0.5's Grounded SOTA verification stack:
 - **CRDT Shared Claim Graph & Reactive Event Bus (`sync/state.py`, `sync/metrics.py`)**: monotonic logical revision clock + typed append-only event log + zero-polling `asyncio.Condition` subscriptions (`wait_for_events`) + mathematically commutative, associative, idempotent `ClaimNode`/`ClaimGraph` CRDT joins (total-order `Challenge.merge`, LWW `(text_rev, text)` register, verified by a 500-trial random property fuzzer), Airlock-style causal quarantine on retraction (`tainted_by`), BeliefGraph temporal supersession (`superseded_by`), Public/Private per-agent scratchpads (`write_private`/`read_private`), and Ringelmann Effective Diversity ($N_{\text{eff}}$) + Consistency Illusion evidence-alignment diagnostics.
@@ -46,7 +46,6 @@ Test counts are per test file from `pytest --co -q` on the v0.3.0 tree (759 coll
 | Bench | `bench/{slate_v1,slate_upgrade}.toml`, `bench/{runner,detectors,mast_regression,stats}.py` | 30-prompt slate, MAST detectors, exact-t stats, paired comparison | ~2,300 | 160 (`tests/bench/*` 89, `test_detectors_research` 46, `test_runner_functional` 25) |
 | Upgrade job | `jobs/{blitz_upgrade,candidates}.py` | the 10M-token self-upgrade harness (research → implement → verify → gate) | ~2,730 | 84 (`test_blitz_upgrade` 50, `test_candidates` 34) |
 | Experimental (gated) | `evolve/{aflow_search,meta_loop,gepa_adapter}.py`, `heterogeneity/cli_router.py`, `scripts/optimize_prompts.py` | **unwired**; every entry point refuses unless `[evolve] enabled = true` | ~1,130 | 36 (`test_phase3`) |
-| Contrib (paid, opt-in) | `contrib/managed_agents/adapter.py` | Anthropic Managed Agents scaffold; nothing imports it | ~210 | 13 |
 
 **Total: 845 passing, 16 conditional skips, 0 failures** in a clean venv with only `pytest` + `pytest-asyncio` (run 2026-11-04, 7.2 s; v0.3.0 was 745/14). The suite never invokes a model: adapters are tested at the subprocess/HTTP boundary with fakes.
 
@@ -87,8 +86,8 @@ What the diagram claims and where it is true in code:
 
 `--mode mythos` is the asymmetric topology for tasks where the deliverable *is* the work (code + proofs + tests): one deep planner decomposes, N cheap executors run in parallel, one deep verifier gates, with replans up to `max_replans`.
 
-- **Default models:** `mythos.toml [models] backend = "claude"`, so with no flags the planner and verifier resolve to the Claude `deep` tier — **`fable` (Fable 5.1) at effort `max`** — and executors to the `fast` tier (`haiku`). Verified by `python orchestrator.py "x" --mode mythos --dry-run` (output in `docs/MODELS.md`).
-- **Switching:** `--backend codex` (or `BLITZ_BACKEND=codex`) moves every role to Codex's tier table; `BLITZ_MODEL_PLANNER=…` overrides one role; `--model <tier|model>` overrides all. Precedence: `--backend`/`BLITZ_BACKEND` > `mythos.toml [models] backend` > `blitz.toml [backend] default` (`mythos/_invoke.py:55-70`).
+- **Default models:** `mythos.toml [models] backend = ""` inherits `blitz.toml [backend] default` (`codex`), resolving planner/verifier to the `deep` tier and executors to the `fast` tier. Verified by `python orchestrator.py "x" --mode mythos --dry-run`.
+- **Switching:** `--backend gemini` / `--backend ollama` / `--backend local` (or `BLITZ_BACKEND=...`) moves every role to that provider's tier table; `BLITZ_MODEL_PLANNER=…` overrides one role; `--model <tier|model>` overrides all. Precedence: `--backend`/`BLITZ_BACKEND` > `mythos.toml [models] backend` > `blitz.toml [backend] default` (`mythos/_invoke.py:55-70`).
 - **Gates:** a `token_ceiling` (default 2,000,000 input+output tokens) applies always; `cost_ceiling_usd` applies only when the provider reports cost (unknown cost prints `n/a`, never `0`). A `pass` verdict below `verifier_min_confidence` becomes `needs_work`. With `verifier_run_tests = true` (off by default: it executes model-written code with your user's filesystem and network access, in a temp cwd with a scrubbed env and a timeout, no sandbox) the verifier also runs the deliverable's own test files in a subprocess and demotes a `pass` whose tests fail (`mythos/verifier.py:109-195`, `mythos.toml [policies]`).
 - **Memory:** `use_memory = true` retrieves prior findings for the planner and persists the verified artifact summary as an insight (`mythos/runner.py:83-150`).
 
@@ -106,7 +105,6 @@ Generated from the adapters' own capability declarations and checked by `tests/t
 
 | adapter | schema | tools | cost | status |
 |---|---|---|---|---|
-| `claude_cli` | native | allowlist | reported | live-verified (Claude Code) |
 | `codex_cli` | native | sandbox | priced | live-verified (Codex CLI) |
 | `gemini_cli` | validate | none | unknown | conformance-tested, not live-verified |
 | `acp` | validate | allowlist | unknown | conformance-tested against `tests/fakes/acp_agent.py`; live smoke runs when `gemini --experimental-acp` is installed |
@@ -118,18 +116,18 @@ Vocabulary (`backends/core.py`): **schema** `native` = the harness enforces the 
 
 ### Role → tier (from `blitz.toml [models]`)
 
-| Role | Tier | On `claude` | On `codex` | Used by |
+| Role | Tier | On `codex` | On `gemini` | Used by |
 |---|---|---|---|---|
-| `researcher`, `critic`, `fact_checker`, `quality_judge`, `judge` | `standard` | `sonnet` (effort high) | `gpt-5.5` | consensus roles, judge ensemble, selector pairwise judges |
-| `synthesizer`, `planner`, `verifier` | `deep` | `fable` (effort **max**) | `gpt-5.5` | final synthesis; Mythos planner + verifier; LLM agent planning |
-| `executor`, `memory_ops`, `guard` | `fast` | `haiku` | `gpt-5.5` | Mythos executors; gmemory LLM hooks; cascade-guard LLM hooks (`[guard] mode = "max"`) |
-| `*` (any other role) | `default` = `standard` | `sonnet` | `gpt-5.5` | — |
+| `researcher`, `critic`, `fact_checker`, `quality_judge`, `judge` | `standard` | `gpt-6.1-sol` | `gemini-2.5-pro` | consensus & sync roles, judge ensemble, selector pairwise judges |
+| `synthesizer`, `planner`, `verifier` | `deep` | `gpt-6.1-sol` | `gemini-2.5-pro` | final synthesis; Mythos planner + verifier; LLM agent planning |
+| `executor`, `memory_ops`, `guard` | `fast` | `gpt-6.1-sol` | `gemini-2.5-flash` | Mythos executors; gmemory LLM hooks; cascade-guard LLM hooks (`[guard] mode = "max"`) |
+| `*` (any other role) | `default` = `standard` | `gpt-6.1-sol` | `gemini-2.5-pro` | — |
 
 Resolution order (`backends/models.py:9-21`): `--model` / `BLITZ_MODEL` → `BLITZ_MODEL_<ROLE>` → explicit tier request (mythos.toml) → `[models].<role>` tier → `[models].default` tier → provider legacy `model` key → `ModelResolutionError` naming role, backend and tier. Never a silent default.
 
 ```bash
-python orchestrator.py --list-models --backend claude   # prints the resolved table, no model call
-python orchestrator.py --list-models --backend codex
+python orchestrator.py --list-models --backend codex    # prints the resolved table, no model call
+python orchestrator.py --list-models --backend gemini
 ```
 
 ### Plug-in recipes (copied from `blitz.toml`; no code change for any of them)
@@ -173,7 +171,7 @@ standard = "qwen2.5:7b"
 deep = "qwen2.5:7b"
 ```
 
-Then `python orchestrator.py "topic" --backend local` (or `ollama`, `mycli`). `[backend] fallback = ["claude", "ollama"]` retries once on the next provider when a call fails for an "unavailable"-class reason (CLI missing, server down, rate-limited); timeouts and schema failures never fall back (`backends/registry.py:128-180`).
+Then `python orchestrator.py "topic" --backend local` (or `ollama`, `mycli`). `[backend] fallback = ["codex", "ollama"]` retries once on the next provider when a call fails for an "unavailable"-class reason (CLI missing, server down, rate-limited); timeouts and schema failures never fall back (`backends/registry.py:128-180`).
 
 Optional per-model pricing (`[backend.providers.<id>.pricing."<model>"] input_per_mtok / output_per_mtok`) feeds cost reporting; absent, cost is `unknown` (a run with any uncosted call prints `>= $x`). Pin a role to another provider with `[models] judge_provider = "<id>"` (a cross-family judge is the one provider-layer change the evidence says helps: `docs/audit/2026-11-04/FRONTIER-RESEARCH.md`).
 
@@ -185,28 +183,25 @@ Optional per-model pricing (`[backend.providers.<id>.pricing."<model>"] input_pe
 git clone https://github.com/Joona-t/blitz-swarm.git
 cd blitz-swarm
 pip install -e '.[dev]'          # pytest + pytest-asyncio; the core needs nothing beyond the stdlib
-pytest -q                        # 996 passed, 17 skipped, ~14 s, no model call
+pytest -q                        # 967 passed, 17 skipped, ~17 s, no model call
 ```
 
-Optional extras (graceful degradation when absent): `redis` (Redis blackboard, otherwise in-memory), `lancedb` + `sentence-transformers` (vector retrieval, otherwise FTS5 only), `scipy` (bench uses it when present; exact Student-t otherwise), `gepa` (only for the gated `scripts/optimize_prompts.py`). `anthropic` is not an extra: install it by hand only for `contrib/managed_agents` (paid, opt-in). Declared extras: `redis`, `memory`, `bench`, `gepa`, `dev` in `pyproject.toml`.
+Optional extras (graceful degradation when absent): `redis` (Redis blackboard, otherwise in-memory), `lancedb` + `sentence-transformers` (vector retrieval, otherwise FTS5 only), `scipy` (bench uses it when present; exact Student-t otherwise), `gepa` (only for the gated `scripts/optimize_prompts.py`). Declared extras: `redis`, `memory`, `bench`, `gepa`, `dev` in `pyproject.toml`.
 
 ```bash
 # Live Agentic Synchronisation mode (v0.6): all agents live, zero wave barrier, CRDT ClaimGraph
 python orchestrator.py "Explain SQLite WAL mode internals" --mode sync --no-redis --max-concurrency 4
 
-# Consensus mode on the default provider (blitz.toml: claude). Agents are subprocesses of your own CLI.
+# Consensus mode on the default provider (blitz.toml: codex). Agents are subprocesses of your own CLI.
 python orchestrator.py "Explain SQLite WAL mode internals" --no-redis
 
-# Expose Blitz-Swarm as a zero-dependency stdio MCP server for Claude Code / Antigravity / Sparky
+# Expose Blitz-Swarm as a zero-dependency stdio MCP server for any MCP-compatible agent harness
 python mcp_server.py                                  # or `blitz-mcp` after pip install
 
-# Same on Claude CLI; synthesizer on Fable 5.1
-python orchestrator.py "Explain SQLite WAL mode internals" --backend claude --no-redis
-
 # Dry run: plan + resolved model per agent, no model call
-python orchestrator.py "Compare arguments for and against UBI" --backend claude --dry-run --no-llm-plan
+python orchestrator.py "Compare arguments for and against UBI" --backend codex --dry-run --no-llm-plan
 
-# Mythos mode: planner/verifier on Fable 5.1 (claude deep tier) by default
+# Mythos mode: planner/verifier on deep tier, executors on fast tier
 python orchestrator.py "Implement and verify a binary search with loop invariants" --mode mythos
 python orchestrator.py "x" --mode mythos --dry-run          # resolved models + budget, no model call
 
@@ -247,8 +242,8 @@ CLI flags: `--mode consensus|sync|mythos`, `--backend <provider id>`, `--model <
 ## Testing
 
 ```bash
-pytest -q            # 996 passed, 17 skipped
-pytest --co -q       # 1013 collected
+pytest -q            # 967 passed, 17 skipped
+pytest --co -q       # 984 collected
 ```
 
 The 17 skips are MAST scenarios in `tests/bench/test_mast_regression.py` that the current detector rules are not expected to catch (plus optional-backend smoke tests when external binaries/daemons are absent); core tests require zero external dependencies. `tests/test_no_hardcoded_models.py` is the grep guard. CI: `.github/workflows/tests.yml`.
@@ -258,7 +253,6 @@ The 17 skips are MAST scenarios in `tests/bench/test_mast_regression.py` that th
 ## Experimental and contrib
 
 - **`evolve/` (GEPA adapter, AFlow MCTS, meta-loop) and `heterogeneity/cli_router.py` are experimental and unwired.** Nothing on the run path imports them; every entry point calls `evolve.require_enabled()` and raises `EvolveDisabled` unless `blitz.toml` has `[evolve] enabled = true` (`evolve/__init__.py:1-47`, `heterogeneity/cli_router.py:174-176`). `scripts/optimize_prompts.py` is a real, import-guarded GEPA driver behind the same gate. The recursion ladder (L1 nightly prompt/graph evolution, L2 weekly meta-loop, L3 human audit) is a design in `docs/research/PHASE_3_RECURSION.md`; none of it has run.
-- **`contrib/managed_agents/`** is the one rule-#10 exception: Anthropic's Managed Agents beta bills per token through `ANTHROPIC_API_KEY`. It is opt-in, nothing in the repo imports it, and the network call is **not implemented** (`run_task` raises `NotImplementedError` with a client attached; the former fake `completed` path is gone). See `contrib/managed_agents/README.md`.
 - **`jobs/`** is the 10M-token self-upgrade harness. Its code is merged and tested (84 tests); its live run on 2026-06-10 stalled at phase 1/5 and was not completed (per the 2026-10-11 audit's read of the gitignored `jobs/state/live-20260610.json`; no artifact of that run is in the repo).
 
 ---
@@ -302,12 +296,11 @@ blitz-swarm/
 ├── bench/                       # slate, runner, MAST detectors, stats
 ├── jobs/                        # 10M-token upgrade harness (run incomplete)
 ├── evolve/  heterogeneity/      # EXPERIMENTAL, gated by [evolve] enabled
-├── contrib/managed_agents/      # paid API, opt-in, not implemented
 ├── scripts/                     # migrate_memory_db.py, nightly-gmemory-aggregate.sh, optimize_prompts.py
 ├── docs/                        # MODELS, LIMITATIONS, CLAIMS_AND_EVIDENCE, ROADMAP, research/, plans/, data/
 ├── sync/                        # v0.6 CRDT ClaimGraph, reactive event bus, --mode sync engine, Mythos contract sync, diversity/alignment metrics
 ├── mcp_server.py                # zero-dependency stdlib JSON-RPC 2.0 MCP server (blitz-mcp)
-├── tests/                       # 1013 collected (996 passed, 17 skipped)
+├── tests/                       # 984 collected (967 passed, 17 skipped)
 ├── BUGS_AND_ITERATIONS.md       # patch trail (BUG-001..005, ITER-AUDIT-1/2)
 ├── CHANGELOG.md
 ├── BLITZ-SWARM.md  MYTHOS-SWARM*.md   # founding design docs (historical, banner at top)
@@ -319,20 +312,20 @@ blitz-swarm/
 ## Citation
 
 ```bibtex
-@software{tyrninoksa2026blitzswarm_v03,
+@software{tyrninoksa2026blitzswarm_v06,
   author  = {Tyrninoksa, Joona},
-  title   = {Blitz-Swarm v0.3.0: Config-driven parallel multi-agent research swarm on local CLIs},
+  title   = {Blitz-Swarm v0.6.0: Agentic Synchronisation — live parallel multi-agent swarm on local CLIs},
   year    = {2026},
   url     = {https://github.com/Joona-t/blitz-swarm},
-  version = {0.3.0},
-  license = {MIT}
+  version = {0.6.0},
+  license = {LicenseRef-MITNC-1.0}
 }
 ```
 
-Independent research artifact by a solo developer; not affiliated with any institution. Paper anchors in `docs/BIBLIOGRAPHY.md` (titles verified against arXiv on 2026-10-11).
+Independent research artifact by a solo developer; not affiliated with any institution. Paper anchors in `docs/BIBLIOGRAPHY.md` (titles verified against arXiv).
 
 ---
 
 ## License
 
-MIT. Build on it. Break it. Make it better. The recursion bound at L3 stays — humans audit anything beyond.
+MITNC-1.0. Build on it. Break it. Make it better. The recursion bound at L3 stays — humans audit anything beyond.

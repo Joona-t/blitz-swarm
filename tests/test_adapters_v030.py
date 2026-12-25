@@ -1,7 +1,7 @@
-"""v0.3.0 adapter behaviour: Claude --effort probe + stdin for big prompts,
-generic_cli command templates, openai_http chat/completions, data-driven
-registry, and the once-per-call [backend] fallback. Every subprocess /
-urlopen boundary is mocked; nothing here invokes a model."""
+"""v0.3.0 adapter behaviour: generic_cli command templates, openai_http
+chat/completions, data-driven registry, and the once-per-call [backend]
+fallback. Every subprocess / urlopen boundary is mocked; nothing here invokes
+a model."""
 
 from __future__ import annotations
 
@@ -15,7 +15,6 @@ import pytest
 
 import backends
 from backends import AgentCall, AgentResult, FallbackBackend, make_provider_backend
-from backends.adapters import cli as cli_adapters
 from backends.adapters import generic_cli as generic_adapters
 from backends.adapters import openai_http as openai_adapters
 from backends.adapters.templates import render_command
@@ -26,126 +25,6 @@ SCHEMA = {
     "properties": {"answer": {"type": "string"}, "note": {"type": "string"}},
     "required": ["answer"],
 }
-
-
-def _claude_envelope(parsed: dict) -> str:
-    return json.dumps({
-        "structured_output": parsed,
-        "total_cost_usd": 0.01,
-        "usage": {"input_tokens": 3, "output_tokens": 4},
-    })
-
-
-@pytest.fixture(autouse=True)
-def _reset_claude_probe():
-    cli_adapters.reset_claude_probe_cache()
-    yield
-    cli_adapters.reset_claude_probe_cache()
-
-
-# ---------------------------------------------------------------------------
-# Claude: --effort probe (cached) + stdin for prompts > 100 KB
-# ---------------------------------------------------------------------------
-
-
-def _fake_claude(monkeypatch, *, help_text: str, calls: list):
-    monkeypatch.setattr(cli_adapters.shutil, "which", lambda name: "/usr/bin/claude")
-
-    def fake_run(cmd, **kwargs):
-        calls.append((cmd, kwargs))
-        if cmd[:2] == ["claude", "--help"]:
-            # WP3: a build without --tools refuses no-tools calls, so the
-            # default fake build advertises it; tests about that refusal
-            # pass their own help text through `_fake_claude`.
-            text = help_text if "--tools" in help_text or help_text == "NO_TOOLS_FLAG" else help_text + " --tools"
-            text = "" if help_text == "NO_TOOLS_FLAG" else text
-            return subprocess.CompletedProcess(cmd, 0, stdout=text, stderr="")
-        return subprocess.CompletedProcess(cmd, 0, stdout=_claude_envelope({"answer": "ok"}), stderr="")
-
-    monkeypatch.setattr(cli_adapters.subprocess, "run", fake_run)
-
-
-def test_claude_forwards_effort_when_help_advertises_it_and_probes_once(monkeypatch):
-    calls: list = []
-    _fake_claude(monkeypatch, help_text="  --effort <level>  Effort level (low, medium, high, xhigh, max)", calls=calls)
-    backend = backends.ClaudeCLIBackend()
-
-    r1 = backend.call(AgentCall(role="planner", prompt="p", model="deep-model", reasoning_effort="max", schema=SCHEMA))
-    r2 = backend.call(AgentCall(role="planner", prompt="p", model="deep-model", reasoning_effort="max"))
-
-    assert not r1.errored and r1.parsed == {"answer": "ok"}
-    assert r1.metadata["effort"] == "max"
-    probes = [c for c, _ in calls if c[:2] == ["claude", "--help"]]
-    assert len(probes) == 1, "claude --help must be probed once and cached"
-    model_calls = [c for c, _ in calls if c[:2] != ["claude", "--help"]]
-    assert len(model_calls) == 2
-    for cmd in model_calls:
-        assert cmd[cmd.index("--effort") + 1] == "max"
-        assert cmd[cmd.index("--model") + 1] == "deep-model"
-    assert "--json-schema" in model_calls[0] and "--json-schema" not in model_calls[1]
-    assert r2.cost_usd == 0.01 and r2.input_tokens == 3 and r2.output_tokens == 4
-
-
-def test_claude_omits_effort_when_cli_does_not_support_it(monkeypatch):
-    calls: list = []
-    _fake_claude(monkeypatch, help_text="Usage: claude [options] (no effort flag here)", calls=calls)
-
-    r = backends.ClaudeCLIBackend().call(AgentCall(role="planner", prompt="p", model="m", reasoning_effort="max"))
-
-    assert not r.errored
-    cmd = [c for c, _ in calls if c[:2] != ["claude", "--help"]][0]
-    assert "--effort" not in cmd
-
-
-def _model_calls(calls: list) -> list:
-    """Drop the one-time `claude --help` probe (WP3: it always runs, for --tools)."""
-    return [(c, kw) for c, kw in calls if c[:2] != ["claude", "--help"]]
-
-
-def test_claude_no_effort_means_no_effort_flag(monkeypatch):
-    calls: list = []
-    _fake_claude(monkeypatch, help_text="--effort", calls=calls)
-
-    backends.ClaudeCLIBackend().call(AgentCall(role="r", prompt="p", model="m"))
-
-    assert "--effort" not in _model_calls(calls)[0][0]
-
-
-def test_claude_small_prompt_goes_on_argv_with_devnull_stdin(monkeypatch):
-    calls: list = []
-    _fake_claude(monkeypatch, help_text="", calls=calls)
-
-    r = backends.ClaudeCLIBackend().call(AgentCall(role="r", prompt="short prompt", model="m"))
-
-    cmd, kwargs = _model_calls(calls)[0]
-    assert cmd[:3] == ["claude", "-p", "short prompt"]
-    assert kwargs.get("stdin") is subprocess.DEVNULL and "input" not in kwargs
-    assert r.metadata["prompt_via"] == "argv"
-
-
-def test_claude_large_prompt_goes_via_stdin(monkeypatch):
-    calls: list = []
-    _fake_claude(monkeypatch, help_text="", calls=calls)
-    big = "x" * (cli_adapters.CLAUDE_STDIN_PROMPT_BYTES + 1)
-
-    r = backends.ClaudeCLIBackend().call(AgentCall(role="r", prompt=big, model="m", system_prompt="sys"))
-
-    cmd, kwargs = _model_calls(calls)[0]
-    assert big not in cmd
-    assert cmd[:2] == ["claude", "-p"] and cmd[2] == "--output-format"
-    assert kwargs["input"] == big and "stdin" not in kwargs
-    assert cmd[cmd.index("--system-prompt") + 1] == "sys"
-    assert r.metadata["prompt_via"] == "stdin"
-
-
-def test_claude_without_model_is_explicit_error(monkeypatch):
-    calls: list = []
-    _fake_claude(monkeypatch, help_text="", calls=calls)
-
-    r = backends.ClaudeCLIBackend().call(AgentCall(role="r", prompt="p"))
-
-    assert r.errored and "no model resolved" in r.error
-    assert calls == []
 
 
 # ---------------------------------------------------------------------------
@@ -361,7 +240,7 @@ standard = "p-std"
 deep = "p-deep"
 
 [backend.providers.second]
-adapter = "claude_cli"
+adapter = "gemini_cli"
 [backend.providers.second.tiers]
 standard = "s-std"
 deep = "s-deep"
@@ -402,7 +281,7 @@ def cfg(tmp_path):
 
 def test_registry_builds_every_adapter_from_provider_tables(cfg):
     assert set(backends.registered_backends()) >= {
-        "codex_cli", "claude_cli", "gemini_cli", "ollama_http", "generic_cli", "openai_http",
+        "codex_cli", "gemini_cli", "ollama_http", "generic_cli", "openai_http", "acp",
     }
     tool = make_provider_backend("tool", cfg, with_fallback=False)
     assert isinstance(tool, backends.PolicyBackend)   # WP1: every provider is policy-wrapped
@@ -517,8 +396,8 @@ def test_fallback_not_taken_for_timeouts_or_schema_errors(cfg):
 
 
 def test_fallback_returns_fallback_error_without_a_second_hop(cfg):
-    primary = _Fake("primary", error="claude CLI not found on PATH")
-    second = _Fake("second", error="claude CLI not found on PATH")
+    primary = _Fake("primary", error="codex CLI not found on PATH")
+    second = _Fake("second", error="gemini CLI not found on PATH")
     third = _Fake("third")
     fb = FallbackBackend(primary, [("second", second), ("third", third)], cfg, log=lambda m: None)
 
@@ -560,22 +439,22 @@ def test_orchestrator_model_for_agent_uses_resolver(monkeypatch):
 
     cfg = load_config()
     agent = BlitzAgent(id="synthesizer", role="synthesizer", subtopic="t", system_prompt="s", model="legacy-hint")
-    provider = cfg.backend.get_provider("claude")
-    assert orchestrator._model_for_agent(agent, "claude", provider, cfg) == "fable"
+    provider = cfg.backend.get_provider("gemini")
+    assert orchestrator._model_for_agent(agent, "gemini", provider, cfg) == provider.tiers["deep"]
     monkeypatch.setenv("BLITZ_MODEL_SYNTHESIZER", "fast")
-    assert orchestrator._model_for_agent(agent, "claude", provider, cfg) == "haiku"
+    assert orchestrator._model_for_agent(agent, "gemini", provider, cfg) == provider.tiers["fast"]
     monkeypatch.setenv("BLITZ_MODEL", "everything")
-    assert orchestrator._model_for_agent(agent, "codex", provider, cfg) == "everything"
+    assert orchestrator._model_for_agent(agent, "codex", cfg.backend.get_provider("codex"), cfg) == "everything"
 
 
 def test_orchestrator_list_models_flag_prints_table_without_topic(monkeypatch, capsys):
     import orchestrator
 
-    monkeypatch.setattr("sys.argv", ["orchestrator.py", "--list-models", "--backend", "claude"])
+    monkeypatch.setattr("sys.argv", ["orchestrator.py", "--list-models", "--backend", "codex"])
     orchestrator.main()
     out = capsys.readouterr().out
-    assert "backend='claude'" in out
-    assert "planner" in out and "fable" in out and "max" in out
+    assert "backend='codex'" in out
+    assert "planner" in out and "deep" in out and "medium" in out
 
 
 def test_orchestrator_model_flag_sets_global_override(monkeypatch, capsys):

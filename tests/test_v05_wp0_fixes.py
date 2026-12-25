@@ -2,39 +2,8 @@
 
 from __future__ import annotations
 
-import json
-import subprocess
-
 import agents as agents_mod
-from backends import AgentCall, AgentResult
-from backends.adapters import cli as cli_adapters
 from bench import runner as bench_runner
-
-
-def test_claude_adapter_raises_max_turns_to_2_when_native_schema_is_requested(monkeypatch):
-    cli_adapters.reset_claude_probe_cache()
-    cmds = []
-    monkeypatch.setattr(cli_adapters.shutil, "which", lambda name: "/usr/bin/claude")
-
-    def fake_run(cmd, **kwargs):
-        cmds.append(cmd)
-        if cmd[:2] == ["claude", "--help"]:
-            return subprocess.CompletedProcess(cmd, 0, stdout="--tools --max-turns --effort", stderr="")
-        return subprocess.CompletedProcess(
-            cmd, 0, stdout=json.dumps({"structured_output": {"x": 1}}), stderr=""
-        )
-
-    monkeypatch.setattr(cli_adapters.subprocess, "run", fake_run)
-    be = cli_adapters.ClaudeCLIBackend()
-    res = be.call(AgentCall(
-        role="r", prompt="p", model="m", tools=None, max_turns=1,
-        schema={"type": "object", "properties": {"x": {"type": "integer"}}, "required": ["x"]},
-    ))
-    assert not res.errored and res.parsed == {"x": 1}
-    model_cmd = [c for c in cmds if c[:2] != ["claude", "--help"]][0]
-    assert model_cmd[model_cmd.index("--max-turns") + 1] == "2"
-    assert model_cmd[model_cmd.index("--tools") + 1] == ""
-    cli_adapters.reset_claude_probe_cache()
 
 
 def test_blitz_swarm_version_reads_local_pyproject_first():

@@ -66,22 +66,6 @@ def _try_parse_json(stdout: str) -> dict | None:
 
 
 @dataclass
-class ClaudeCLI:
-    cli_id: str = "claude"
-
-    def is_available(self) -> bool:
-        return shutil.which("claude") is not None
-
-    def call(self, c: CLICall) -> CLIResult:
-        cmd = ["claude", "-p", c.prompt]
-        if c.model:
-            cmd.extend(["--model", c.model])
-        if c.schema:
-            cmd.extend(["--json-schema", json.dumps(c.schema)])
-        return _run_subprocess(cmd, c, cli_id=self.cli_id)
-
-
-@dataclass
 class CodexCLI:
     cli_id: str = "codex"
 
@@ -168,7 +152,7 @@ class CLIRouter:
         routing_table: list[RouteEntry] | None = None,
         *,
         adapters: list[CLIAdapter] | None = None,
-        fallback_cli: str = "claude",
+        fallback_cli: str = "codex",
         cfg=None,
     ):
         from evolve import require_enabled  # gate shared with evolve/ (mechanisms-01)
@@ -176,7 +160,7 @@ class CLIRouter:
         require_enabled(cfg, what="heterogeneity.CLIRouter")
         self.routing_table = routing_table or []
         if adapters is None:
-            adapters = [ClaudeCLI(), CodexCLI(), GeminiCLI()]
+            adapters = [CodexCLI(), GeminiCLI()]
         configured: set[str] | None = None
         if cfg is not None:
             configured = set(cfg.backend.providers)

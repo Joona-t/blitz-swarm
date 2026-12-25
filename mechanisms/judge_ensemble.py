@@ -16,7 +16,7 @@ parametric estimator earns its complexity.
 
 Pluggable LLM hook: `judge_fn(candidate, history, judge_id, model, seed,
 rubric)` returns a JudgeVote. Default mock implementation is for tests;
-orchestrator integration replaces with a Claude CLI subprocess.
+orchestrator integration replaces with a local CLI subprocess.
 """
 
 from __future__ import annotations
