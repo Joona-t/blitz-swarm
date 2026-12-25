@@ -2158,19 +2158,29 @@ def _dry_run(
     print(f"\nNo agents will be invoked. Use without --dry-run to execute.")
 
 
-def main():
+def main(argv: list[str] | None = None):
     try:
-        _main()
+        _main(argv)
     except ConfigError as exc:
         print(f"blitz-swarm: config error: {exc}", file=sys.stderr)
         sys.exit(2)
 
 
-def _main():
+def _main(argv: list[str] | None = None):
     import argparse
 
+    raw_argv = sys.argv[1:] if argv is None else list(argv)
+    if raw_argv and raw_argv[0] == "primordial":
+        from primordial_bridge import primordial_cli_main
+
+        code = primordial_cli_main(raw_argv[1:])
+        if code:
+            sys.exit(code)
+        return
+
     parser = argparse.ArgumentParser(
-        description="Blitz-Swarm: parallel multi-agent research swarm",
+        description="Blitz-Swarm: parallel multi-agent research swarm "
+                    "(use 'blitz primordial ...' for the opt-in Primordial kernel bridge)",
     )
     parser.add_argument("topic", nargs="?", default=None, help="The topic / task spec")
     parser.add_argument(
@@ -2259,7 +2269,7 @@ def _main():
         help="Mythos mode: hard $ ceiling per task (default: 5.0)",
     )
 
-    args = parser.parse_args()
+    args = parser.parse_args(raw_argv)
 
     if args.model:
         # Resolution step 1 for every role in this process (backends/models.py).

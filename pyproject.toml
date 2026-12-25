@@ -34,6 +34,7 @@ acp = ["agent-client-protocol>=0.12,<2; python_version < '3.15'"]
 
 [project.scripts]
 blitz = "orchestrator:main"
+blitz-swarm = "orchestrator:main"
 blitz-mcp = "mcp_server:main"
 
 [tool.setuptools]
@@ -42,6 +43,7 @@ blitz-mcp = "mcp_server:main"
 py-modules = [
     "agents", "blackboard", "config", "consensus", "context",
     "embedder", "mcp_server", "metrics", "mythos_swarm", "orchestrator",
+    "primordial_bridge",
 ]
 packages = [
     "backends", "backends.adapters",
