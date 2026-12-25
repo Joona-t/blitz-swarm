@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 from dataclasses import dataclass, field
 
 from . import _invoke
@@ -93,12 +94,23 @@ def run_executor(sub_spec: dict, config: MythosConfig) -> ExecutorOutput:
 async def run_executors_parallel(
     sub_specs: list[dict],
     config: MythosConfig,
+    max_concurrency: int | None = None,
 ) -> list[ExecutorOutput]:
-    """Run all executors in parallel via asyncio.to_thread."""
+    """Run all executors in parallel via asyncio.to_thread, bounded by a concurrency semaphore."""
     if not sub_specs:
         return []
-    coros = [
-        asyncio.to_thread(run_executor, spec, config)
-        for spec in sub_specs
-    ]
-    return list(await asyncio.gather(*coros))
+    if max_concurrency is None:
+        raw = os.environ.get("BLITZ_MAX_CONCURRENCY", "").strip()
+        try:
+            limit = max(1, int(raw)) if raw else max(1, min(6, (os.cpu_count() or 4)))
+        except ValueError:
+            limit = max(1, min(6, (os.cpu_count() or 4)))
+    else:
+        limit = max(1, int(max_concurrency))
+    sem = asyncio.Semaphore(limit)
+
+    async def _run_one(spec: dict) -> ExecutorOutput:
+        async with sem:
+            return await asyncio.to_thread(run_executor, spec, config)
+
+    return list(await asyncio.gather(*(_run_one(spec) for spec in sub_specs)))
