@@ -1,8 +1,11 @@
 """Cross-CLI router — selects which local CLI handles each role call.
 
-Configuration: a TOML routing table maps `(domain, role)` -> `cli_id`.
-Default fallback is `claude`. Adapters are detected at construction
-time via `shutil.which`; missing CLIs gracefully fall back.
+Configuration: a TOML routing table maps `(domain, role)` -> `cli_id`, where
+`cli_id` is a PROVIDER id from blitz.toml `[backend.providers]` (never a model
+name; models resolve per role via backends.models). Adapters are detected at
+construction time via `shutil.which`; when a `BlitzConfig` is passed, only
+providers defined under `[backend.providers]` are eligible and
+`[backend] default` is the fallback. Missing CLIs gracefully fall back.
 
 All adapters use subprocess invocation. No CLI is required for testing —
 the adapters are pluggable.
@@ -17,7 +20,7 @@ import time
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, Iterable, Protocol
+from typing import Protocol
 
 
 @dataclass(slots=True)
@@ -60,22 +63,6 @@ def _try_parse_json(stdout: str) -> dict | None:
             except json.JSONDecodeError:
                 return None
         return None
-
-
-@dataclass
-class ClaudeCLI:
-    cli_id: str = "claude"
-
-    def is_available(self) -> bool:
-        return shutil.which("claude") is not None
-
-    def call(self, c: CLICall) -> CLIResult:
-        cmd = ["claude", "-p", c.prompt]
-        if c.model:
-            cmd.extend(["--model", c.model])
-        if c.schema:
-            cmd.extend(["--json-schema", json.dumps(c.schema)])
-        return _run_subprocess(cmd, c, cli_id=self.cli_id)
 
 
 @dataclass
@@ -165,18 +152,27 @@ class CLIRouter:
         routing_table: list[RouteEntry] | None = None,
         *,
         adapters: list[CLIAdapter] | None = None,
-        fallback_cli: str = "claude",
+        fallback_cli: str = "codex",
+        cfg=None,
     ):
+        from evolve import require_enabled  # gate shared with evolve/ (mechanisms-01)
+
+        require_enabled(cfg, what="heterogeneity.CLIRouter")
         self.routing_table = routing_table or []
         if adapters is None:
-            adapters = [ClaudeCLI(), CodexCLI(), GeminiCLI()]
+            adapters = [CodexCLI(), GeminiCLI()]
+        configured: set[str] | None = None
+        if cfg is not None:
+            configured = set(cfg.backend.providers)
+            fallback_cli = cfg.backend.default or fallback_cli
         self.adapters: dict[str, CLIAdapter] = {
-            a.cli_id: a for a in adapters if a.is_available()
+            a.cli_id: a for a in adapters
+            if a.is_available() and (configured is None or a.cli_id in configured)
         }
         self.fallback_cli = fallback_cli
 
     @classmethod
-    def from_toml(cls, path: Path, *, adapters: list[CLIAdapter] | None = None) -> "CLIRouter":
+    def from_toml(cls, path: Path, *, adapters: list[CLIAdapter] | None = None, cfg=None) -> "CLIRouter":
         """Parse a routing-table TOML file.
 
         Schema:
@@ -201,7 +197,7 @@ class CLIRouter:
                     continue
                 for role, cli_id in role_map.items():
                     entries.append(RouteEntry(domain=domain_name, role=role, cli_id=cli_id))
-        return cls(entries, adapters=adapters)
+        return cls(entries, adapters=adapters, cfg=cfg)
 
     def route(
         self,

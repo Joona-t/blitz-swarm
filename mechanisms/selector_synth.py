@@ -14,23 +14,25 @@ Pipeline:
     3. select_within_cluster — pairwise judging + Bradley-Terry MLE
                             picks the highest-skill span per cluster
     4. assemble           — concatenate selected spans, optional
-                            haiku-smoothed transitions
+                            LLM-smoothed transitions (smooth_model)
 
 Bradley-Terry MLE: iterative Minorization-Maximization (MM).
 No scipy required. Converges in ~30 iterations for typical N<=10 spans.
 
 Pluggable hooks: `pairwise_judge_fn` is the only LLM call. Default
 mock implementation is for tests; orchestrator integration replaces
-with a Claude Sonnet subprocess.
+with the configured backend on the `judge` role tier.
 """
 
 from __future__ import annotations
 
+import asyncio
+import hashlib
 import itertools
 import re
 import uuid
 from dataclasses import dataclass, field
-from typing import Callable, Iterable, Literal
+from typing import Callable, Literal
 
 
 # ---------------------------------------------------------------------------
@@ -42,15 +44,22 @@ from typing import Callable, Iterable, Literal
 class SelectorConfig:
     granularity: Literal["whole", "section", "paragraph"] = "section"
     n_judges: int = 3
-    judge_models: tuple[str, ...] = ("sonnet", "sonnet", "haiku")
+    # Injected by the orchestrator from the `judge` role tier; no literal default.
+    judge_models: tuple[str, ...] = ()
     pairwise_random_order: bool = True
+    # v0.5 WP3: evaluate every pair in BOTH orders (A,B) and (B,A); order-flips
+    # become ties to neutralize position bias (matching bench/judge.py).
+    both_orders: bool = False
     bt_regularization: float = 1e-3
     bt_max_iterations: int = 100
     bt_tolerance: float = 1e-6
     min_section_chars: int = 200
     transition_strategy: Literal["smooth", "concat"] = "concat"
-    smooth_model: str = "haiku"
-    candidate_cap: int = 5             # qualifier round if more
+    smooth_model: str = ""             # injected; empty = no LLM smoothing
+    candidate_cap: int = 5             # enforced pre-ranking cap before quadratic pairwise judging
+    # Select-Then-Patch: graft unique grounded ([S#]) claims from non-winning
+    # spans of the same cluster so selection never drops verified minority details.
+    patch_unique_grounded: bool = False
 
 
 @dataclass
@@ -80,8 +89,47 @@ class SelectionResult:
     diagnostics: dict = field(default_factory=dict)
 
 
-# Type alias for the LLM hook
+# Type aliases for pluggable hooks
 PairwiseJudgeFn = Callable[[Span, Span, str, str, int], PairwiseVerdict]
+PatchFn = Callable[[Span, list[str], str], str]
+SmoothFn = Callable[[list[Span], str], str]
+
+_SOURCE_REF_RE = re.compile(r"\[S(\d+)\]")
+_SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?])\s+(?=[A-Z\[])")
+_WORD_RE = re.compile(r"[a-z0-9]+")
+
+
+def _deterministic_swap(span_a_id: str, span_b_id: str, judge_idx: int) -> bool:
+    """Process-independent deterministic coin flip (replaces salted `hash()`)."""
+    digest = hashlib.sha256(f"{span_a_id}:{span_b_id}:{judge_idx}".encode("utf-8")).digest()
+    return (digest[0] % 2) == 1
+
+
+def _extract_unique_grounded_claims(winner: Span, losers: list[Span], *, max_claims: int = 4) -> list[str]:
+    """Find sentences in non-winning cluster spans that cite `[S#]` handles and
+    introduce substantive content not already present in `winner.text`."""
+    winner_words = {w for w in _WORD_RE.findall(winner.text.lower()) if len(w) > 3}
+    unique: list[str] = []
+    seen_sigs: set[str] = set()
+    for loser in losers:
+        for sent in _SENTENCE_SPLIT_RE.split((loser.text or "").strip()):
+            s = sent.strip()
+            if len(s) < 25 or not _SOURCE_REF_RE.search(s):
+                continue
+            sw = {w for w in _WORD_RE.findall(s.lower()) if len(w) > 3}
+            if not sw:
+                continue
+            overlap = len(sw & winner_words) / len(sw)
+            if overlap >= 0.55:
+                continue
+            sig = " ".join(sorted(sw))[:80]
+            if sig in seen_sigs:
+                continue
+            seen_sigs.add(sig)
+            unique.append(s[:400])
+            if len(unique) >= max_claims:
+                return unique
+    return unique
 
 
 # ---------------------------------------------------------------------------
@@ -98,7 +146,7 @@ def mock_pairwise_judge(
 ) -> PairwiseVerdict:
     """Deterministic mock that picks the longer span as the winner.
 
-    A real Sonnet judge picks based on factual accuracy, specificity,
+    A real `judge`-tier LLM judge picks based on factual accuracy, specificity,
     coverage, and clarity — see prompts/general/quality_judge.md or the
     pairwise prompt in the deep dive.
     """
@@ -280,6 +328,28 @@ def bt_mle(
     return skill
 
 
+_HEADING_STOP = {
+    "the", "a", "an", "and", "or", "of", "for", "to", "in", "on", "with", "key",
+    "main", "overview", "summary", "section", "notes", "analysis", "details",
+}
+
+
+def heading_words(heading: str | None) -> frozenset[str]:
+    """Stemmed content words of a markdown heading ("3. Key Risks:" -> {"risk"})."""
+    if not heading:
+        return frozenset()
+    out = set()
+    for w in re.findall(r"[a-z0-9]+", heading.lower()):
+        if w in _HEADING_STOP:
+            continue   # enumerators ("a", "b", "1", "h2") are kept: they are often the only difference
+        for suf in ("ations", "ation", "ings", "ing", "ies", "es", "s"):
+            if w.endswith(suf) and len(w) - len(suf) >= 3:
+                w = w[: -len(suf)] + ("y" if suf == "ies" else "")
+                break
+        out.add(w[:6])
+    return frozenset(out)
+
+
 def _aggregate_pairwise_verdicts(
     span_ids: list[str],
     verdicts: list[PairwiseVerdict],
@@ -317,9 +387,13 @@ class SelectorSynth:
         cfg: SelectorConfig | None = None,
         *,
         pairwise_judge_fn: PairwiseJudgeFn | None = None,
+        patch_fn: PatchFn | None = None,
+        smooth_fn: SmoothFn | None = None,
     ):
         self.cfg = cfg or SelectorConfig()
         self.pairwise_judge_fn = pairwise_judge_fn or mock_pairwise_judge
+        self.patch_fn = patch_fn
+        self.smooth_fn = smooth_fn
 
     # ------------------------------------------------------------------
     # Public API
@@ -332,7 +406,55 @@ class SelectorSynth:
         *,
         guard_filter: Callable[[list[dict]], list[dict]] | None = None,
     ) -> SelectionResult:
-        """Run selection over researcher outputs and return final document."""
+        """Run selection over researcher outputs and return final document.
+        Pairwise judge calls run sequentially; see `synthesize_async`."""
+        prep = self._prepare(researcher_outputs, guard_filter)
+        if isinstance(prep, SelectionResult):
+            return prep
+        outputs, all_spans, clusters = prep
+        verdicts = {
+            key: self._judge_cluster(cluster, topic)
+            for key, cluster in clusters.items() if len(cluster) > 1
+        }
+        return self._finish(outputs, all_spans, clusters, verdicts, topic)
+
+    async def synthesize_async(
+        self,
+        researcher_outputs: list[dict],
+        topic: str,
+        *,
+        guard_filter: Callable[[list[dict]], list[dict]] | None = None,
+    ) -> SelectionResult:
+        """`synthesize` with every pairwise judgement (all clusters x pairs x
+        judges) fanned out via `asyncio.to_thread` + `gather` (core-loop-01).
+        Verdicts are grouped back per cluster in the same order the
+        sequential path produces, so BT scores are identical."""
+        prep = self._prepare(researcher_outputs, guard_filter)
+        if isinstance(prep, SelectionResult):
+            return prep
+        outputs, all_spans, clusters = prep
+        jobs = [
+            (key, span_a, span_b, j)
+            for key, cluster in clusters.items() if len(cluster) > 1
+            for span_a, span_b in itertools.combinations(cluster, 2)
+            for j in range(self.cfg.n_judges)
+        ]
+        results = await asyncio.gather(*(
+            asyncio.to_thread(self._judge_pair, span_a, span_b, j, topic)
+            for _, span_a, span_b, j in jobs
+        ))
+        verdicts: dict[str, list[PairwiseVerdict]] = {}
+        for (key, _, _, _), v in zip(jobs, results):
+            verdicts.setdefault(key, []).append(v)
+        return self._finish(outputs, all_spans, clusters, verdicts, topic)
+
+    def _prepare(
+        self,
+        researcher_outputs: list[dict],
+        guard_filter: Callable[[list[dict]], list[dict]] | None,
+    ) -> SelectionResult | tuple[list[dict], list[Span], dict[str, list[Span]]]:
+        """Filter, split into spans, cluster. Returns an early SelectionResult
+        when there is nothing to judge."""
         outputs = list(researcher_outputs)
         if guard_filter is not None:
             outputs = guard_filter(outputs)
@@ -360,10 +482,38 @@ class SelectorSynth:
                 diagnostics={"reason": "no_spans"},
             )
 
-        # 2. Cluster spans (by heading for "section", whole-set for "whole")
+        # 2. Cluster spans and enforce candidate_cap per cluster to prevent
+        # quadratic pairwise judge blowup across multi-round inputs.
         clusters = self._cluster_spans(all_spans)
+        cap = max(2, int(self.cfg.candidate_cap or 5))
+        capped_clusters: dict[str, list[Span]] = {}
+        for key, cluster in clusters.items():
+            if len(cluster) > cap:
+                # Prefer spans with verified source handles, later rounds, and
+                # balanced length (capped at 4000 chars so raw verbosity doesn't dominate).
+                ranked = sorted(
+                    cluster,
+                    key=lambda s: (
+                        len(_SOURCE_REF_RE.findall(s.text)),
+                        s.source_round,
+                        min(len(s.text), 4000),
+                    ),
+                    reverse=True,
+                )
+                capped_clusters[key] = ranked[:cap]
+            else:
+                capped_clusters[key] = cluster
+        return outputs, all_spans, capped_clusters
 
-        # 3. For each cluster, run pairwise selection + BT
+    def _finish(
+        self,
+        outputs: list[dict],
+        all_spans: list[Span],
+        clusters: dict[str, list[Span]],
+        verdicts_by_cluster: dict[str, list[PairwiseVerdict]],
+        topic: str,
+    ) -> SelectionResult:
+        """3. BT per cluster from the collected verdicts; 4. assemble."""
         selected: list[Span] = []
         bt_scores_all: dict[str, float] = {}
         diagnostics = {
@@ -371,6 +521,8 @@ class SelectorSynth:
             "n_spans": len(all_spans),
             "n_clusters": len(clusters),
             "judge_calls": 0,
+            "order_flips": 0,
+            "patched_claims": 0,
         }
 
         for cluster_key, cluster in clusters.items():
@@ -378,8 +530,11 @@ class SelectorSynth:
                 selected.append(cluster[0])
                 bt_scores_all[cluster[0].id] = 1.0
                 continue
-            verdicts = self._judge_cluster(cluster, topic)
-            diagnostics["judge_calls"] += len(verdicts)
+            verdicts = verdicts_by_cluster.get(cluster_key, [])
+            diagnostics["judge_calls"] += len(verdicts) * (2 if self.cfg.both_orders else 1)
+            diagnostics["order_flips"] += sum(
+                1 for v in verdicts if "order_flip" in (v.rationale or "")
+            )
             wins = _aggregate_pairwise_verdicts(
                 [s.id for s in cluster], verdicts,
             )
@@ -394,6 +549,27 @@ class SelectorSynth:
                 s for s in cluster if s.id == sid
             ])))
             winner = next(s for s in cluster if s.id == winner_id)
+            if self.cfg.patch_unique_grounded:
+                losers = [s for s in cluster if s.id != winner.id]
+                unique_claims = _extract_unique_grounded_claims(winner, losers)
+                if unique_claims:
+                    diagnostics["patched_claims"] += len(unique_claims)
+                    if self.patch_fn is not None:
+                        patched_text = self.patch_fn(winner, unique_claims, topic)
+                    else:
+                        bullets = "\n".join(f"- {c}" for c in unique_claims)
+                        patched_text = (
+                            winner.text.rstrip()
+                            + "\n\n**Additional source-backed details:**\n"
+                            + bullets
+                        )
+                    winner = Span(
+                        id=winner.id,
+                        source_agent=winner.source_agent,
+                        source_round=winner.source_round,
+                        heading=winner.heading,
+                        text=patched_text,
+                    )
             selected.append(winner)
 
         # Diagnostic: span-similarity collapse warning
@@ -416,60 +592,100 @@ class SelectorSynth:
     # ------------------------------------------------------------------
 
     def _cluster_spans(self, spans: list[Span]) -> dict[str, list[Span]]:
-        """Cluster spans by heading. Whole-mode → single cluster."""
+        """Cluster spans by normalised heading. Whole-mode → single cluster.
+
+        Headings are compared as sets of stemmed content words with a
+        Jaccard threshold, so "Risks", "Risk Analysis" and "3. Key risks"
+        land in one cluster and actually compete. Exact-text keys (before
+        2026-11-04) made almost every heading its own cluster of one, which
+        skipped every pairwise judgement and degraded selection to
+        concatenation (AUDIT 2026-10-27 M2).
+        """
         if self.cfg.granularity == "whole":
             return {"_root": list(spans)}
         clusters: dict[str, list[Span]] = {}
+        keys: dict[str, frozenset[str]] = {}
         for s in spans:
-            key = s.heading or "_unsorted"
-            clusters.setdefault(key, []).append(s)
+            words = heading_words(s.heading)
+            if not words:
+                clusters.setdefault("_unsorted", []).append(s)
+                continue
+            best_key, best_j = None, 0.0
+            for key, kw in keys.items():
+                j = len(words & kw) / max(len(words | kw), 1)
+                if j > best_j:
+                    best_key, best_j = key, j
+            if best_key is not None and best_j >= 0.5:
+                clusters[best_key].append(s)
+                keys[best_key] = keys[best_key] | words
+            else:
+                key = " ".join(sorted(words))
+                clusters.setdefault(key, []).append(s)
+                keys[key] = words
         return clusters
 
     def _judge_cluster(
         self, cluster: list[Span], topic: str
     ) -> list[PairwiseVerdict]:
-        """Pairwise comparisons across all pairs × n_judges."""
-        verdicts: list[PairwiseVerdict] = []
-        pairs = list(itertools.combinations(cluster, 2))
-        for span_a, span_b in pairs:
-            for j in range(self.cfg.n_judges):
-                # Optionally swap order to control position bias
-                if self.cfg.pairwise_random_order and (j + hash(span_a.id)) % 2:
-                    a, b = span_b, span_a
-                else:
-                    a, b = span_a, span_b
-                judge_id = f"judge_{j:02d}"
-                seed = j
-                v = self.pairwise_judge_fn(a, b, topic, judge_id, seed)
-                # Normalize: store with original ordering (span_a, span_b)
-                if (a, b) != (span_a, span_b):
-                    if v.winner == "a":
-                        v = PairwiseVerdict(judge_id=v.judge_id,
-                                            span_a_id=span_a.id,
-                                            span_b_id=span_b.id,
-                                            winner="b",
-                                            rationale=v.rationale)
-                    elif v.winner == "b":
-                        v = PairwiseVerdict(judge_id=v.judge_id,
-                                            span_a_id=span_a.id,
-                                            span_b_id=span_b.id,
-                                            winner="a",
-                                            rationale=v.rationale)
-                    else:
-                        v = PairwiseVerdict(judge_id=v.judge_id,
-                                            span_a_id=span_a.id,
-                                            span_b_id=span_b.id,
-                                            winner="tie",
-                                            rationale=v.rationale)
-                verdicts.append(v)
-        return verdicts
+        """Pairwise comparisons across all pairs × n_judges, sequentially."""
+        return [
+            self._judge_pair(span_a, span_b, j, topic)
+            for span_a, span_b in itertools.combinations(cluster, 2)
+            for j in range(self.cfg.n_judges)
+        ]
+
+    def _judge_pair(
+        self, span_a: Span, span_b: Span, j: int, topic: str
+    ) -> PairwiseVerdict:
+        """One judge's verdict on one pair, normalised to (span_a, span_b)
+        ordering. Thread-safe: touches only its arguments and `self.cfg`.
+
+        When `both_orders=True`, queries both `(span_a, span_b)` and
+        `(span_b, span_a)`; disagreement across orders is position bias and
+        collapses to `"tie"` with `order_flip` noted in rationale.
+        """
+        judge_id = f"judge_{j:02d}"
+        seed = j
+        if self.cfg.both_orders:
+            v1 = self.pairwise_judge_fn(span_a, span_b, topic, judge_id, seed)
+            v2 = self.pairwise_judge_fn(span_b, span_a, topic, judge_id, seed)
+            # Normalize v2 back to (span_a, span_b): "a" in (b, a) means span_b won.
+            w1 = v1.winner
+            w2 = {"a": "b", "b": "a"}.get(v2.winner, "tie")
+            if w1 == w2 and w1 in ("a", "b"):
+                return PairwiseVerdict(
+                    judge_id=judge_id, span_a_id=span_a.id, span_b_id=span_b.id,
+                    winner=w1, rationale=v1.rationale,
+                )
+            note = "order_flip" if (v1.winner in ("a", "b") and v1.winner == v2.winner) else "tie"
+            return PairwiseVerdict(
+                judge_id=judge_id, span_a_id=span_a.id, span_b_id=span_b.id,
+                winner="tie", rationale=f"{note}: {v1.rationale}",
+            )
+
+        # Deterministic order swap to control position bias without salted hash().
+        if self.cfg.pairwise_random_order and _deterministic_swap(span_a.id, span_b.id, j):
+            a, b = span_b, span_a
+        else:
+            a, b = span_a, span_b
+        v = self.pairwise_judge_fn(a, b, topic, judge_id, seed)
+        # Normalize: store with original ordering (span_a, span_b)
+        if (a, b) != (span_a, span_b):
+            flipped = {"a": "b", "b": "a"}.get(v.winner, "tie")
+            v = PairwiseVerdict(judge_id=v.judge_id,
+                                span_a_id=span_a.id,
+                                span_b_id=span_b.id,
+                                winner=flipped,
+                                rationale=v.rationale)
+        return v
 
     def _assemble(self, ordered_spans: list[Span], topic: str) -> str:
         if not ordered_spans:
             return "[no spans selected]"
-        if self.cfg.transition_strategy == "concat":
-            return self._concat_assemble(ordered_spans)
-        # smooth — placeholder; orchestrator integration calls Haiku
+        if self.cfg.transition_strategy == "smooth" and self.smooth_fn is not None:
+            smoothed = (self.smooth_fn(ordered_spans, topic) or "").strip()
+            if smoothed:
+                return smoothed
         return self._concat_assemble(ordered_spans)
 
     def _concat_assemble(self, spans: list[Span]) -> str:

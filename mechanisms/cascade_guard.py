@@ -8,18 +8,22 @@ Adds a message-layer governance layer that:
   4. On agent errors, marks descendant messages tainted and excludes
      them from subsequent rounds' context.
 
-Three modes — selected via GuardConfig.mode:
-  speed     skip Yellow verification, threshold 0.5
-  balanced  verify Yellow at hubs (synthesizer/judge), threshold 0.7
-  strict    verify all Yellow, block on Red, threshold 0.9
+Modes — selected via GuardConfig.mode (`[guard] mode` in blitz.toml):
   off       identity passthrough (for ablation)
+  speed     heuristic screen, never blocks
+  balanced  heuristic screen, verify Yellow at hubs (synthesizer/judge), block on Red
+  strict    heuristic screen, verify all Yellow, block on Red
+  max       REAL LLM hooks on the `guard` role tier: claim decomposition
+            (SPO-style atomic claims) + contradiction adjudication against the
+            Green anchors; verify all Yellow, block on Red (mechanisms-02)
 
-This module ships the LLM-free skeleton: lineage graph, taint
-propagation, context filtering, mode policy. The decompose() and
-screen() methods are pluggable hooks — the default implementation is a
-heuristic (sentence-split + cosine-similarity stub) that lets tests run
-without LLM calls. Wire to Claude Haiku via subprocess in orchestrator
-integration (Phase 1 v0.2.0-alpha.2).
+off/speed/balanced/strict use `heuristic_decompose` (sentence split) and
+`heuristic_screen` (word overlap). That is a *placeholder screen*, not LLM
+adjudication, and `CascadeGuard` says so once on construction
+("heuristic screen") so nobody mistakes it. `CascadeGuard.from_config`
+builds the right hooks for the configured mode: `make_llm_hooks` resolves
+the `guard` role through `backends.models.resolve_model` and calls the
+configured local backend — no model name lives here.
 """
 
 from __future__ import annotations
@@ -28,10 +32,11 @@ import re
 import time
 import uuid
 from dataclasses import dataclass, field
-from typing import Callable, Iterable, Literal
+from typing import Any, Callable, Iterable, Literal
 
 ClaimVerdict = Literal["green", "yellow", "red"]
-GuardMode = Literal["speed", "balanced", "strict", "off"]
+GuardMode = Literal["speed", "balanced", "strict", "max", "off"]
+LLM_MODES: frozenset[str] = frozenset({"max"})
 
 # Hub roles get tighter screening — outbound claims from these agents have
 # the highest blast radius if tainted.
@@ -62,11 +67,22 @@ class AtomicClaim:
 @dataclass
 class GuardConfig:
     mode: GuardMode = "balanced"
-    decompose_model: str = "haiku"          # used by orchestrator integration
-    adjudicate_model: str = "sonnet"
+    # Injected by the orchestrator from the `guard` role tier; empty = the
+    # heuristic (word-overlap) path only. Never a literal model default.
+    decompose_model: str = ""
+    adjudicate_model: str = ""
     max_claims_per_msg: int = 12
     yellow_release_threshold: float = 0.7
     cache_ttl_s: int = 600
+    # Root of trust (AUDIT H7 + v0.5 WP2):
+    # - Preferred root of trust: externally verified claims seeded from
+    #   grounding/EvidenceStore (`seed_verified_claims`).
+    # - Legacy fallback when grounding is off: corroborate Yellow claims
+    #   independently stated by >= green_corroboration distinct agents.
+    #   Set `corroboration_enabled = False` when grounding is active so
+    #   correlated hallucinations cannot self-promote to Green.
+    green_corroboration: int = 2
+    corroboration_enabled: bool = True
     max_lineage_size: int = 2000             # eviction cap
     block_on_red: bool = True
 
@@ -76,7 +92,15 @@ class GuardConfig:
 
     @property
     def verify_all_yellow(self) -> bool:
-        return self.mode == "strict"
+        return self.mode in ("strict", "max")
+
+    @property
+    def blocks_on_red(self) -> bool:
+        return self.mode in ("balanced", "strict", "max") and self.block_on_red
+
+    @property
+    def uses_llm_hooks(self) -> bool:
+        return self.mode in LLM_MODES
 
     @property
     def is_active(self) -> bool:
@@ -99,6 +123,7 @@ class GuardSummary:
 
     round_n: int
     green: int = 0
+    promoted: int = 0           # yellow -> green by corroboration at round close
     yellow: int = 0
     red: int = 0
     blocked_outputs: int = 0
@@ -123,7 +148,7 @@ _SENTENCE_SPLIT = re.compile(r"(?<=[.!?])\s+(?=[A-Z])")
 def heuristic_decompose(findings: str, *, max_claims: int = 12) -> list[str]:
     """Simple sentence-split decomposition. No LLM call.
 
-    The orchestrator integration replaces this with a Haiku call that
+    The orchestrator integration replaces this with a `guard`-tier LLM call that
     extracts SPO-style atomic claims. Heuristic version is a strict
     sentence-splitter — adequate for tests and a sane fallback.
     """
@@ -134,6 +159,22 @@ def heuristic_decompose(findings: str, *, max_claims: int = 12) -> list[str]:
     return out[:max_claims]
 
 
+_COMMON_NON_SUBJECT = {
+    "the", "a", "an", "in", "on", "of", "to", "for", "with", "by", "at", "from",
+    "this", "that", "these", "those", "it", "is", "are", "was", "were", "be",
+    "has", "have", "had", "do", "does", "did", "not", "no", "never", "false",
+    "incorrect", "wrong", "can", "will", "may", "should", "must",
+}
+
+
+def _lead_subject_token(text: str) -> str:
+    """First content token (heuristic grammatical subject) of a claim."""
+    for w in re.findall(r"[a-z0-9]+", (text or "").lower()):
+        if len(w) >= 2 and w not in _COMMON_NON_SUBJECT:
+            return w
+    return ""
+
+
 def heuristic_screen(
     claim: AtomicClaim, neighbors: list[AtomicClaim]
 ) -> ClaimVerdict:
@@ -142,13 +183,13 @@ def heuristic_screen(
     Behavior:
       - No neighbors → "yellow" (novel, no anchor)
       - Any neighbor with verdict "green" whose text shares >= 60%
-        word overlap → "green"
-      - Any neighbor with verdict "green" whose text contains a clear
-        negation token AND >= 40% word overlap → "red"
+        word overlap (without negation flip) → "green"
+      - Any neighbor with verdict "green" whose text shares >= 40%
+        word overlap AND flips negation polarity AND shares the same
+        leading subject token → "red" (contrastive statements about
+        different subjects, e.g. "Bitcoin uses PoW" vs "Ethereum does
+        not use PoW", stay "yellow" instead of false-blocking!)
       - Else "yellow"
-
-    This is a placeholder — real LLM-driven entailment/contradiction
-    judgment lives in the Phase 1 orchestrator integration.
     """
     if not neighbors:
         return "yellow"
@@ -158,6 +199,7 @@ def heuristic_screen(
 
     neg_tokens = {"not", "no", "never", "false", "incorrect", "wrong"}
     has_neg = bool(neg_tokens & claim_words)
+    claim_subj = _lead_subject_token(claim.text)
 
     for n in neighbors:
         if n.verdict != "green":
@@ -165,14 +207,128 @@ def heuristic_screen(
         n_words = set(re.findall(r"[a-z0-9]+", n.text.lower()))
         if not n_words:
             continue
+        n_has_neg = bool(neg_tokens & n_words)
         overlap = len(claim_words & n_words) / max(
             len(claim_words | n_words), 1
         )
-        if has_neg and overlap >= 0.4:
-            return "red"
-        if not has_neg and overlap >= 0.6:
+        if has_neg != n_has_neg and overlap >= 0.4:
+            n_subj = _lead_subject_token(n.text)
+            # Only flag contradiction when the claims talk about the SAME subject.
+            if (not claim_subj or not n_subj or claim_subj == n_subj
+                    or claim_subj in n_words or n_subj in claim_words):
+                return "red"
+            continue
+        if has_neg == n_has_neg and not has_neg and overlap >= 0.6:
             return "green"
     return "yellow"
+
+
+# ---------------------------------------------------------------------------
+# LLM hooks (mode = "max") — real claim decomposition + contradiction
+# adjudication on the `guard` role tier. The backend is any object with
+# `.call(AgentCall) -> AgentResult` (tests inject a fake).
+# ---------------------------------------------------------------------------
+
+DECOMPOSE_SCHEMA: dict = {
+    "type": "object",
+    "properties": {"claims": {"type": "array", "items": {"type": "string"}}},
+    "required": ["claims"],
+}
+ADJUDICATE_SCHEMA: dict = {
+    "type": "object",
+    "properties": {
+        "verdict": {"type": "string", "enum": ["green", "yellow", "red"]},
+        "reason": {"type": "string"},
+    },
+    "required": ["verdict"],
+}
+
+_DECOMPOSE_SYSTEM = (
+    "You extract atomic, verifiable claims from an agent's research findings. "
+    "Each claim is one subject-predicate-object statement that can be checked "
+    "on its own, in the findings' own words. Return JSON {\"claims\": [...]} only."
+)
+_ADJUDICATE_SYSTEM = (
+    "You adjudicate one new claim against previously verified (green) claims. "
+    "green = the anchors support/entail it; red = an anchor contradicts it; "
+    "yellow = neither (novel or unverifiable from the anchors). "
+    "Return JSON {\"verdict\": green|yellow|red, \"reason\": \"...\"} only."
+)
+
+
+def make_llm_hooks(
+    backend: Any,
+    *,
+    model: str,
+    effort: str | None = None,
+    max_claims: int = 12,
+    max_anchors: int = 20,
+    timeout_s: int = 120,
+    log: Callable[[str], None] | None = None,
+) -> tuple[DecomposeFn, ScreenFn]:
+    """Build (decompose_fn, screen_fn) that call `backend` on `model`.
+
+    `model` is the resolved `guard`-tier model string (injected by the
+    caller via `backends.models.resolve_model`); never defaulted here. Both
+    hooks fall back to the heuristic on a backend error and say so through
+    `log`, so a flaky guard model degrades to the placeholder screen instead
+    of silently passing everything.
+    """
+    from backends import AgentCall  # local import: keeps this module importable standalone
+
+    telemetry = {"calls": 0, "input_tokens": 0, "output_tokens": 0, "cost_usd": 0.0, "cost_unknown": 0}
+
+    def _call(role: str, system: str, prompt: str, schema: dict) -> dict | None:
+        res = backend.call(AgentCall(
+            role=role, model_role="guard", prompt=prompt, system_prompt=system,
+            schema=schema, model=model, timeout_s=timeout_s, reasoning_effort=effort,
+            tools=None, max_turns=1,
+        ))
+        telemetry["calls"] += 1
+        telemetry["input_tokens"] += int(getattr(res, "input_tokens", 0) or 0)
+        telemetry["output_tokens"] += int(getattr(res, "output_tokens", 0) or 0)
+        c = getattr(res, "cost_usd", None)
+        if isinstance(c, (int, float)):
+            telemetry["cost_usd"] += float(c)
+        else:
+            telemetry["cost_unknown"] += 1
+        if getattr(res, "errored", False) or not getattr(res, "parsed", None):
+            if log:
+                log(f"[cascade_guard] {role}: backend error ({getattr(res, 'error', None)}); heuristic fallback")
+            return None
+        return res.parsed
+
+    def decompose(findings: str) -> list[str]:
+        if not findings or not findings.strip():
+            return []
+        parsed = _call("guard_decompose", _DECOMPOSE_SYSTEM,
+                       f"## Findings\n{findings}\n\nExtract at most {max_claims} atomic claims.",
+                       DECOMPOSE_SCHEMA)
+        if parsed is None:
+            return heuristic_decompose(findings, max_claims=max_claims)
+        claims = [str(c).strip() for c in parsed.get("claims", []) if str(c).strip()]
+        return claims[:max_claims] or heuristic_decompose(findings, max_claims=max_claims)
+
+    def screen(claim: AtomicClaim, neighbors: list[AtomicClaim]) -> ClaimVerdict:
+        anchors = [n for n in neighbors if n.verdict == "green"][:max_anchors]
+        if not anchors:
+            return "yellow"                       # nothing to adjudicate against
+        prompt = (
+            f"## New claim\n{claim.text}\n\n## Verified anchors\n"
+            + "\n".join(f"- {a.text}" for a in anchors)
+        )
+        parsed = _call("guard_adjudicate", _ADJUDICATE_SYSTEM, prompt, ADJUDICATE_SCHEMA)
+        if parsed is None:
+            return heuristic_screen(claim, neighbors)
+        verdict = str(parsed.get("verdict", "yellow")).lower()
+        if verdict in ("green", "yellow", "red"):
+            claim.verify_notes = str(parsed.get("reason", ""))[:300]
+            return verdict  # type: ignore[return-value]
+        return "yellow"
+
+    decompose.telemetry = telemetry  # type: ignore[attr-defined]
+    screen.telemetry = telemetry     # type: ignore[attr-defined]
+    return decompose, screen
 
 
 # ---------------------------------------------------------------------------
@@ -201,6 +357,7 @@ class CascadeGuard:
         *,
         decompose_fn: DecomposeFn | None = None,
         screen_fn: ScreenFn | None = None,
+        verify_yellow_fn: ScreenFn | None = None,
     ):
         self.cfg = cfg or GuardConfig()
         self.lineage: dict[str, AtomicClaim] = {}
@@ -213,6 +370,87 @@ class CascadeGuard:
             )
         )
         self._screen_fn = screen_fn or heuristic_screen
+        self._verify_yellow_fn = verify_yellow_fn
+        self.hook_kind = "llm" if (decompose_fn is not None and screen_fn is not None) else "heuristic"
+        if self.cfg.is_active:
+            if self.hook_kind == "llm":
+                print(f"  Cascade guard: mode={self.cfg.mode} — LLM claim decomposition + "
+                      f"contradiction adjudication (guard tier: {self.cfg.adjudicate_model or '?'})")
+            else:
+                print(f"  Cascade guard: mode={self.cfg.mode} — heuristic screen "
+                      "(sentence split + word overlap; NOT LLM adjudication)")
+
+    @classmethod
+    def from_config(cls, blitz_cfg, backend_id: str | None = None, *, backend: Any = None) -> "CascadeGuard":
+        """Build the guard for `[guard] mode`.
+
+        mode "max": resolve the `guard` role tier (`resolve_model`) and build
+        real LLM hooks on the configured provider backend (`backend` may be
+        injected; default `make_provider_backend`). Other modes: heuristic.
+        """
+        from backends.models import resolve_model
+
+        resolved = resolve_model("guard", backend_id, blitz_cfg)
+        cfg = GuardConfig(mode=blitz_cfg.guard.mode, decompose_model=resolved.model,
+                          adjudicate_model=resolved.model)
+        if not cfg.uses_llm_hooks:
+            return cls(cfg)
+        if backend is None:
+            from backends import make_role_router
+
+            backend = make_role_router(resolved.backend_id, blitz_cfg)
+        decompose, screen = make_llm_hooks(
+            backend, model=resolved.model, effort=resolved.effort,
+            max_claims=cfg.max_claims_per_msg, log=print,
+        )
+        return cls(cfg, decompose_fn=decompose, screen_fn=screen, verify_yellow_fn=screen)
+
+    def seed_verified_claims(
+        self,
+        claims: Iterable[dict | str],
+        *,
+        round_n: int = 0,
+        source_agent: str = "evidence_store",
+    ) -> list[str]:
+        """Seed externally verified claims (e.g. from EvidenceStore) as real
+        Green root-of-trust anchors. Returns the created claim IDs."""
+        if not self.cfg.is_active:
+            return []
+        ids: list[str] = []
+        for item in claims:
+            if isinstance(item, dict):
+                text = str(item.get("text") or "").strip()
+                agent = str(item.get("source_agent") or source_agent)
+                sids = item.get("source_ids") or []
+                notes = f"grounded via {','.join(sids)}" if sids else "grounded"
+            else:
+                text = str(item).strip()
+                agent = source_agent
+                notes = "grounded"
+            if not text:
+                continue
+            claim = AtomicClaim(
+                id=str(uuid.uuid4()),
+                text=text,
+                source_agent=agent,
+                source_round=round_n,
+                verdict="green",
+                verify_notes=notes,
+            )
+            self.lineage[claim.id] = claim
+            ids.append(claim.id)
+        if ids:
+            self._summary_for(round_n).green += len(ids)
+        return ids
+
+    def claim_ids_for_round(self, round_n: int) -> list[str]:
+        """Return all lineage claim IDs authored in `round_n` (for populating
+        `parent_claim_ids` on downstream round outputs)."""
+        return [cid for cid, c in self.lineage.items() if c.source_round == round_n]
+
+    def hook_telemetry(self) -> dict:
+        """Token/cost telemetry accumulated by LLM guard hooks, if active."""
+        return dict(getattr(self._decompose_fn, "telemetry", {}) or {})
 
     # ------------------------------------------------------------------
     # Public hooks
@@ -260,11 +498,13 @@ class CascadeGuard:
             verdict = self._screen_fn(claim, anchors)
             summary.screen_calls += 1
 
-            # Mode policy: yellow may be promoted via verify_yellow
-            if verdict == "yellow" and self._should_verify(role):
-                # Stub — real implementation calls adjudicate_model.
-                # Heuristic version leaves Yellow as Yellow.
-                verdict = "yellow"
+            # Mode policy: yellow may be verified via verify_yellow_fn when configured.
+            if verdict == "yellow" and self._should_verify(role) and self._verify_yellow_fn is not None:
+                # Re-adjudicate against all current Green anchors (including round-0 evidence).
+                all_green = [c for c in self.lineage.values() if c.verdict == "green" and c.source_round <= round_n]
+                if all_green:
+                    verdict = self._verify_yellow_fn(claim, all_green)
+                    summary.screen_calls += 1
 
             claim.verdict = verdict
             self.lineage[claim.id] = claim
@@ -282,11 +522,7 @@ class CascadeGuard:
         output["_claim_counts"] = counts
 
         # Block on Red claims (balanced/strict only; speed never blocks)
-        if (
-            red_claims
-            and self.cfg.mode in ("balanced", "strict")
-            and self.cfg.block_on_red
-        ):
+        if red_claims and self.cfg.blocks_on_red:
             self._mark_tainted(agent_id, round_n, "red_claim")
             output["_blocked"] = True
             output["_block_reason"] = [c.text[:200] for c in red_claims][:3]
@@ -297,6 +533,49 @@ class CascadeGuard:
             self._evict_oldest_non_green()
 
         return output
+
+    def close_round(self, round_n: int) -> int:
+        """Promote corroborated Yellow claims of `round_n` to Green when
+        `corroboration_enabled` is True (legacy ungrounded fallback). When
+        grounding supplies verified Green anchors, disable corroboration so
+        correlated hallucinations cannot self-promote."""
+        k = max(1, int(self.cfg.green_corroboration))
+        if not self.cfg.corroboration_enabled or k <= 1 or not self.cfg.is_active:
+            return 0
+        this_round = [c for c in self.lineage.values()
+                      if c.source_round == round_n and c.verdict == "yellow"]
+        others = [c for c in self.lineage.values()
+                  if c.source_round <= round_n and c.verdict in ("yellow", "green")]
+        neg_tokens = {"not", "no", "never", "false", "incorrect", "wrong"}
+        promoted = 0
+
+        def words(t: str) -> set[str]:
+            return set(re.findall(r"[a-z0-9]+", t.lower()))
+
+        for claim in this_round:
+            cw = words(claim.text)
+            if not cw or cw & neg_tokens:
+                continue
+            supporters = {claim.source_agent}
+            for o in others:
+                if o.id == claim.id or o.source_agent in supporters:
+                    continue
+                ow = words(o.text)
+                if not ow or ow & neg_tokens:
+                    continue
+                if len(cw & ow) / max(len(cw | ow), 1) >= 0.6:
+                    supporters.add(o.source_agent)
+                    if len(supporters) >= k:
+                        break
+            if len(supporters) >= k:
+                claim.verdict = "green"
+                promoted += 1
+        if promoted:
+            summary = self._summary_for(round_n)
+            summary.promoted += promoted
+            summary.green += promoted
+            summary.yellow = max(0, summary.yellow - promoted)
+        return promoted
 
     def on_agent_error(self, agent_id: str, round_n: int, reason: str) -> int:
         """Mark this agent (and its descendants) tainted.

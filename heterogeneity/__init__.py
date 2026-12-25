@@ -1,6 +1,9 @@
-"""Cross-CLI heterogeneity routing.
+"""Cross-CLI heterogeneity routing. **EXPERIMENTAL, UNWIRED.**
 
-Routes role calls to local CLIs Joona already has (`claude`, `codex`,
+Nothing in the orchestrator calls `CLIRouter`; it is gated by
+`[evolve] enabled` (mechanisms-01) and refuses to construct otherwise.
+
+Routes role calls to local CLIs (`codex`, `gemini`, or custom adapters)
 `gemini`, `llm`). Rule-#10 compliant: all subprocess invocations against
 existing subscriptions, no paid API keys required.
 
