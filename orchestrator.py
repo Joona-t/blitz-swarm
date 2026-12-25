@@ -8,6 +8,7 @@ Usage:
 
 import asyncio
 import json
+import os
 import re
 import subprocess
 import sys
@@ -308,13 +309,51 @@ def _error_output(agent: BlitzAgent, error_msg: str) -> dict:
 # ---------------------------------------------------------------------------
 
 
-async def blast_agents(agents: list[BlitzAgent], context: str, task: str) -> list[dict]:
-    """Invoke all agents in parallel and collect their outputs."""
-    coros = [
-        asyncio.to_thread(invoke_agent, agent, context, task)
-        for agent in agents
-    ]
-    return list(await asyncio.gather(*coros))
+DEFAULT_MAX_CONCURRENCY = max(1, min(6, (os.cpu_count() or 4)))
+
+
+def _resolve_max_concurrency(max_concurrency: int | None = None) -> int:
+    """Resolve bounded worker concurrency for parallel LLM CLI subprocess fan-out.
+
+    Order: explicit argument > BLITZ_MAX_CONCURRENCY env var > safe default (min(6, cpu_count)).
+    Prevents spawning 10-14 simultaneous LLM CLI subprocesses that OOM/thrash 16 GB machines.
+    """
+    if max_concurrency is not None:
+        return max(1, int(max_concurrency))
+    raw = os.environ.get("BLITZ_MAX_CONCURRENCY", "").strip()
+    if raw:
+        try:
+            return max(1, int(raw))
+        except ValueError:
+            pass
+    return DEFAULT_MAX_CONCURRENCY
+
+
+async def _gather_bounded(
+    calls: list[tuple[BlitzAgent, str, str]],
+    max_concurrency: int | None = None,
+) -> list[dict]:
+    """Run invoke_agent calls via asyncio.to_thread bounded by an asyncio.Semaphore."""
+    if not calls:
+        return []
+    limit = _resolve_max_concurrency(max_concurrency)
+    sem = asyncio.Semaphore(limit)
+
+    async def _run_one(agent: BlitzAgent, ctx: str, task: str) -> dict:
+        async with sem:
+            return await asyncio.to_thread(invoke_agent, agent, ctx, task)
+
+    return list(await asyncio.gather(*(_run_one(a, c, t) for a, c, t in calls)))
+
+
+async def blast_agents(
+    agents: list[BlitzAgent],
+    context: str,
+    task: str,
+    max_concurrency: int | None = None,
+) -> list[dict]:
+    """Invoke all agents in parallel (bounded by concurrency semaphore) and collect their outputs."""
+    return await _gather_bounded([(agent, context, task) for agent in agents], max_concurrency=max_concurrency)
 
 
 # ---------------------------------------------------------------------------
@@ -661,7 +700,7 @@ async def run_swarm(
             # Round 2+: all agents blast simultaneously with full context
             # Each agent gets role-appropriate context
             round_outputs = []
-            coros = []
+            calls = []
 
             for agent in blast_agents_list:
                 ctx = build_context(accumulated_outputs, for_role=agent.role)
@@ -677,10 +716,10 @@ async def run_swarm(
                         "Review updated findings. Have prior issues been addressed? "
                         "Vote 'ready' if quality is sufficient, 'needs_work' if not."
                     )
-                coros.append(asyncio.to_thread(invoke_agent, agent, ctx, task))
+                calls.append((agent, ctx, task))
 
             start = time.monotonic()
-            round_outputs = list(await asyncio.gather(*coros))
+            round_outputs = await _gather_bounded(calls)
             elapsed = time.monotonic() - start
             print(f"  All agents done [{elapsed:.1f}s]")
 
