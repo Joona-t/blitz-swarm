@@ -22,11 +22,13 @@ import pytest
 
 from backends.core import AgentCall, AgentResult, BackendCapabilities
 from gmemory.store import MemoryStore
+from grounding.evidence import EvidenceStore, SourceRecord
 from mcp_server import TOOLS, handle_rpc_request
 from mythos.executor import ExecutorOutput, run_executors_parallel
 from mythos.policies import MythosConfig
 from sync.concurrency import bounded_gather, resolve_max_concurrency
-from sync.engine import run_sync_swarm
+from sync.engine import _extract_claims_from_output, run_sync_swarm
+from sync.metrics import compute_effective_diversity, compute_evidence_alignment
 from sync.mythos_sync import (
     extract_interface_signatures,
     run_executors_synchronized,
@@ -133,6 +135,178 @@ def test_claim_graph_merge_commutes_across_divergent_replicas():
     merged = g1.merge(g2)
     assert merged.claims[c1_id].status == "verified"
     assert merged.claims[c2_id].status == "proposed"
+
+
+def test_crdt_500_trial_random_property_fuzzer():
+    """Adversarial 500-trial fuzzer proving strict commutativity, associativity, and idempotency."""
+    import random
+
+    rng = random.Random(20261225)
+    cid = claim_id_for("Fuzz claim subject")
+    for _ in range(500):
+        nodes = []
+        for _k in range(3):
+            chs = {}
+            if rng.random() < 0.75:
+                res_rev = rng.choice([None, 3, 4, 5])
+                chs["ch_1"] = Challenge(
+                    challenge_id="ch_1",
+                    claim_id=cid,
+                    challenger_id=rng.choice(["c1", "c2"]),
+                    # Equal-length strings explicitly stress tie-break commutativity!
+                    reason=rng.choice(["reason A", "reason B", "longer challenge reason"]),
+                    opened_at_rev=rng.choice([1, 2]),
+                    suggested_query=rng.choice(["", "query X", "query Y", "longer query"]),
+                    resolved_at_rev=res_rev,
+                    resolved_by=rng.choice(["r1", "r2"]) if res_rev else "",
+                    resolution=rng.choice(["res A", "res B"]) if res_rev else "",
+                )
+            first_rev = rng.choice([1, 2, 3])
+            text_rev = rng.choice([first_rev, first_rev + 1, first_rev + 2])
+            nodes.append(ClaimNode(
+                claim_id=cid,
+                text=rng.choice(["text A", "text B", "refined text C"]),
+                author_id=rng.choice(["r1", "r2"]),
+                first_rev=first_rev,
+                last_rev=max(text_rev, rng.choice([3, 4, 5])),
+                text_rev=text_rev,
+                supporters={a: rng.choice([0.5, 0.8]) for a in rng.sample(["r1", "r2", "r3"], rng.randint(1, 2))},
+                evidence_ids=set(rng.sample(["S1", "S2", "S3"], rng.randint(0, 2))),
+                parent_claim_ids=set(rng.sample(["cl_p1", "cl_p2"], rng.randint(0, 1))),
+                tainted_by=set(rng.sample(["cl_p1", "cl_p2"], rng.randint(0, 1))),
+                superseded_by=set(rng.sample(["cl_new1", "cl_new2"], rng.randint(0, 1))),
+                challenges=chs,
+                retracted_by=set(rng.sample(["r1", "r2"], rng.randint(0, 1))),
+                verified_by=set(rng.sample(["fc1", "c1"], rng.randint(0, 1))),
+            ))
+        a, b, c = nodes
+        assert a.merge(b).to_dict() == b.merge(a).to_dict()
+        assert a.merge(b).merge(c).to_dict() == a.merge(b.merge(c)).to_dict()
+        assert a.merge(a).to_dict() == a.to_dict()
+
+
+@pytest.mark.asyncio
+async def test_crdt_lww_text_refinement_survives_replica_merge():
+    """Refined text from resolve_challenge must NEVER be overwritten by older replicas."""
+    bb = SyncBlackboard("CRDT text refinement")
+    n1, _ = await bb.propose_claim("r1", "Original flawed claim", confidence=0.7)
+    ch, _ = await bb.challenge_claim("c1", n1.claim_id, "Needs precision")
+    assert ch is not None
+    await bb.resolve_challenge(
+        "r1", n1.claim_id, ch.challenge_id, "Refined",
+        evidence_ids=["S1"], updated_text="Refined accurate claim [S1]",
+    )
+    stale_replica = ClaimNode(
+        claim_id=n1.claim_id, text="Original flawed claim", author_id="r1",
+        first_rev=1, last_rev=1, text_rev=1, supporters={"r1": 0.7},
+    )
+    refined = bb.graph.claims[n1.claim_id]
+    assert refined.merge(stale_replica).text == "Refined accurate claim [S1]"
+    assert stale_replica.merge(refined).text == "Refined accurate claim [S1]"
+
+
+def test_no_echo_chamber_promotion_and_no_citation_laundering():
+    """Two homogeneous researchers without evidence stay 'proposed'; uncited claims never inherit [S1]."""
+    echo = ClaimNode(
+        claim_id=claim_id_for("Shared ungrounded assertion"),
+        text="Shared ungrounded assertion",
+        author_id="r1",
+        first_rev=1,
+        last_rev=2,
+        supporters={"r1": 0.85, "r2": 0.90},
+        evidence_ids=set(),
+        verified_by=set(),
+    )
+    assert echo.status == "proposed"
+
+    store = EvidenceStore()
+    store.add(SourceRecord(
+        kind="arxiv", ident="2601.00001",
+        title="SQLite WAL append-only log frames",
+        excerpt="SQLite WAL appends page frames to a sequential write-ahead log file.",
+    ))
+    out = {
+        "findings": "SQLite WAL appends page frames [S1]. Floppy disks get 999x speed.",
+        "key_points": [
+            "SQLite WAL appends page frames to a sequential write-ahead log [S1].",
+            "SQLite WAL increases write throughput by exactly 999x on floppy disks.",
+            "Fabricated citation handle check [S99].",
+        ],
+        "_grounding": {"cited_source_ids": ["S1"]},
+    }
+    extracted = _extract_claims_from_output(out, evidence_store=store)
+    assert extracted[0][1] == ["S1"]
+    assert extracted[1][1] == []  # zero citation laundering!
+    assert extracted[2][1] == []  # invalid handle rejected!
+
+
+@pytest.mark.asyncio
+async def test_airlock_causal_quarantine_temporal_supersession_and_private_spaces():
+    """Airlock quarantines ONLY causal descendants; BeliefGraph supersedes cleanly; private spaces stay isolated."""
+    bb = SyncBlackboard("Airlock + BeliefGraph + Private Space")
+    root, _ = await bb.propose_claim("r1", "Root assumption A", confidence=0.8, evidence_ids=["S1"])
+    child, _ = await bb.propose_claim(
+        "r2", "Derived claim B depending on A", confidence=0.8, evidence_ids=["S1"],
+        parent_claim_ids=[root.claim_id],
+    )
+    grandchild, _ = await bb.propose_claim(
+        "r3", "Grandchild C depending on B", confidence=0.8, evidence_ids=["S1"],
+        parent_claim_ids=[child.claim_id],
+    )
+    healthy, _ = await bb.propose_claim(
+        "r4", "Independent healthy claim D", confidence=0.9, evidence_ids=["S2"],
+    )
+
+    # Retract root -> Airlock quarantines ONLY B and C; D stays verified and untouched!
+    await bb.retract_claim("r1", root.claim_id, reason="Counterexample found")
+    assert bb.graph.claims[root.claim_id].status == "retracted"
+    assert bb.graph.claims[child.claim_id].status == "disputed"
+    assert root.claim_id in bb.graph.claims[child.claim_id].tainted_by
+    assert bb.graph.claims[grandchild.claim_id].status == "disputed"
+    assert root.claim_id in bb.graph.claims[grandchild.claim_id].tainted_by
+    assert bb.graph.claims[healthy.claim_id].status == "verified"
+    assert bb.graph.claims[healthy.claim_id].tainted_by == set()
+
+    # Temporal supersession (BeliefGraph / MemClaw)
+    replacement, _ = await bb.propose_claim(
+        "r4", "Updated independent claim D v2", confidence=0.95, evidence_ids=["S2"],
+        supersedes=[healthy.claim_id],
+    )
+    assert replacement.claim_id in bb.graph.claims[healthy.claim_id].superseded_by
+
+    # Public vs. Private scratchpad isolation
+    bb.write_private("r1", "private_draft_secret_token_xyz")
+    assert "private_draft_secret_token_xyz" in bb.render_sync_context(for_role="researcher", agent_id="r1")
+    assert "private_draft_secret_token_xyz" not in bb.render_sync_context(for_role="researcher", agent_id="r2")
+
+
+@pytest.mark.asyncio
+async def test_ringelmann_diversity_and_consistency_illusion_diagnostics():
+    """Detect homogeneous Ringelmann collapse (N_eff) and unverified Consistency Illusion."""
+    # Homogeneous identical researchers -> Ringelmann warning
+    bb_hom = SyncBlackboard("Homogeneous")
+    await bb_hom.propose_claim("r1", "SQLite WAL uses append log frames for concurrent readers", claim_id="cl_r1")
+    await bb_hom.propose_claim("r2", "SQLite WAL uses append log frames for concurrent readers", claim_id="cl_r2")
+    div_hom = compute_effective_diversity(bb_hom)
+    assert div_hom.ringelmann_warning is True
+    assert div_hom.n_effective < 1.1
+
+    # Unanimous ready over unverified claims -> Consistency Illusion warning!
+    await bb_hom.cast_vote("critic", "critic", "ready", confidence=0.9)
+    await bb_hom.cast_vote("fact_checker", "fact_checker", "ready", confidence=0.9)
+    align_hom = compute_evidence_alignment(bb_hom)
+    assert align_hom.consistency_illusion_warning is True
+
+    # Orthogonal researchers with verified evidence -> healthy diversity & alignment
+    bb_div = SyncBlackboard("Diverse")
+    await bb_div.propose_claim("r1", "SQLite WAL checkpoints flush frames to main database", evidence_ids=["S1"])
+    await bb_div.propose_claim("r2", "Linux io_uring submission queues avoid syscall overhead", evidence_ids=["S2"])
+    await bb_div.cast_vote("critic", "critic", "ready", confidence=0.9)
+    div_ok = compute_effective_diversity(bb_div)
+    align_ok = compute_evidence_alignment(bb_div)
+    assert div_ok.ringelmann_warning is False
+    assert div_ok.n_effective > 1.8
+    assert align_ok.consistency_illusion_warning is False
 
 
 # ---------------------------------------------------------------------------

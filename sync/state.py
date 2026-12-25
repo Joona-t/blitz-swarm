@@ -1,14 +1,20 @@
-"""CRDT Shared Belief Graph & Reactive Event Bus for Blitz-Swarm v0.6.
+"""CRDT Shared Belief Graph & Reactive Event Bus for Blitz-Swarm v0.6.1.
 
 Brings the original "No waves / All agents live / Shared live blackboard"
-vision to life with deterministic, conflict-free distributed-systems semantics:
+vision to life with mathematically verified distributed-systems semantics:
 
   1. Monotonic logical revision clock (`revision`) + typed append-only event log.
   2. Zero-polling reactive wakeups via `asyncio.Condition` (`wait_for_events`).
-  3. CRDT-safe `ClaimGraph`: concurrent writes from parallel agents merge
-     commutatively, associatively, and idempotently (no lost updates).
-  4. Shared `InterfaceContract` registry for mid-flight Mythos executor sync.
-  5. Optional Redis stream/hash mirroring when a Redis Blackboard is attached.
+  3. CRDT-safe `ClaimGraph`: strict total-order join semilattice (`ClaimNode`
+     with LWW `(text_rev, text)` register, `superseded_by` temporal lineage per
+     BeliefGraph arXiv:2612.36217 / MemClaw arXiv:2606.24535, and zero
+     echo-chamber self-promotion).
+  4. Airlock-style horizontal provenance DAG (`parent_claim_ids` + `tainted_by`)
+     enabling surgical online quarantine of retracted/falsified descendants
+     without halting unrelated healthy parallel branches (arXiv:2611.06727).
+  5. Public vs. Private blackboard partitioning (Salemi et al. arXiv:2510.01285;
+     Han & Zhang arXiv:2507.01701).
+  6. Shared `InterfaceContract` registry for mid-flight Mythos executor sync.
 """
 
 from __future__ import annotations
@@ -18,6 +24,7 @@ import hashlib
 import json
 import re
 import time
+from collections import deque
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
@@ -29,6 +36,8 @@ EventKind = Literal[
     "claim_challenged",
     "claim_verified",
     "claim_retracted",
+    "claim_superseded",
+    "airlock_quarantine",
     "evidence_bound",
     "interface_published",
     "vote_cast",
@@ -84,7 +93,7 @@ class SyncEvent:
 
 @dataclass(slots=True)
 class Challenge:
-    """Monotonic challenge record attached to a ClaimNode (CRDT element)."""
+    """Monotonic challenge record attached to a ClaimNode (strict CRDT join)."""
 
     challenge_id: str
     claim_id: str
@@ -101,11 +110,10 @@ class Challenge:
         return self.resolved_at_rev is None
 
     def merge(self, other: "Challenge") -> "Challenge":
-        """Commutative, associative, idempotent merge: resolution dominates open."""
+        """Strictly commutative, associative, idempotent merge: resolution dominates open."""
         if self.challenge_id != other.challenge_id:
             raise ValueError(f"Cannot merge distinct challenges {self.challenge_id} vs {other.challenge_id}")
         opened = min(self.opened_at_rev, other.opened_at_rev)
-        # Earliest resolution wins deterministically so merge(a, b) == merge(b, a).
         candidates = [c for c in (self, other) if c.resolved_at_rev is not None]
         if candidates:
             winner = min(candidates, key=lambda c: (c.resolved_at_rev, c.resolved_by, c.resolution))
@@ -116,8 +124,9 @@ class Challenge:
             res_rev = None
             res_by = ""
             res_txt = ""
-        query = self.suggested_query if len(self.suggested_query) >= len(other.suggested_query) else other.suggested_query
-        reason = self.reason if len(self.reason) >= len(other.reason) else other.reason
+        # Strict total order (length, lexicographic) guarantees commutativity on equal lengths.
+        query = max((self.suggested_query, other.suggested_query), key=lambda s: (len(s), s))
+        reason = max((self.reason, other.reason), key=lambda s: (len(s), s))
         return Challenge(
             challenge_id=self.challenge_id,
             claim_id=self.claim_id,
@@ -149,12 +158,16 @@ class Challenge:
 class ClaimNode:
     """CRDT shared belief unit.
 
-    All fields are join-semilattices so concurrent agent writes never clobber:
+    Every field forms a strict join-semilattice so concurrent agent writes
+    merge commutatively, associatively, and idempotently with zero lost updates:
+      - (text_rev, text): LWW register preserving claim refinements cleanly
       - supporters: map[agent_id -> max confidence]
       - evidence_ids: G-Set of verified [S#] handles
-      - parent_claim_ids: G-Set of causal ancestor claim IDs
+      - parent_claim_ids: G-Set of causal ancestor claim IDs (Airlock provenance)
+      - tainted_by: G-Set of retracted/falsified ancestor IDs (Airlock quarantine)
+      - superseded_by: G-Set of newer claim IDs superseding this claim (BeliefGraph)
       - challenges: map[challenge_id -> Challenge] merged monotonically
-      - retracted_by: G-Set of agents that retracted this claim
+      - retracted_by / verified_by: G-Sets
     """
 
     claim_id: str
@@ -162,12 +175,19 @@ class ClaimNode:
     author_id: str
     first_rev: int
     last_rev: int
+    text_rev: int = 0
     supporters: dict[str, float] = field(default_factory=dict)
     evidence_ids: set[str] = field(default_factory=set)
     parent_claim_ids: set[str] = field(default_factory=set)
+    tainted_by: set[str] = field(default_factory=set)
+    superseded_by: set[str] = field(default_factory=set)
     challenges: dict[str, Challenge] = field(default_factory=dict)
     retracted_by: set[str] = field(default_factory=set)
     verified_by: set[str] = field(default_factory=set)
+
+    def __post_init__(self) -> None:
+        if self.text_rev <= 0:
+            self.text_rev = self.first_rev
 
     @property
     def open_challenges(self) -> list[Challenge]:
@@ -175,7 +195,13 @@ class ClaimNode:
 
     @property
     def status(self) -> ClaimStatus:
-        """Derived deterministically from CRDT state (illegal states unrepresentable)."""
+        """Derived deterministically from CRDT state (illegal states unrepresentable).
+
+        Zero echo-chamber self-promotion (Bertalanic & Fortuna arXiv:2606.02646;
+        Yao et al. arXiv:2509.23055): two homogeneous researchers agreeing
+        without external [S#] evidence or independent evaluator verification
+        stays 'proposed', NEVER promoted to 'verified'.
+        """
         independent_verified = any(
             aid != self.author_id and aid not in self.retracted_by
             for aid in self.supporters
@@ -184,7 +210,7 @@ class ClaimNode:
             return "retracted"
         if self.open_challenges:
             return "disputed"
-        if self.evidence_ids or self.verified_by or len(self.supporters) >= 2:
+        if self.evidence_ids or self.verified_by:
             return "verified"
         return "proposed"
 
@@ -201,14 +227,16 @@ class ClaimNode:
             base = min(1.0, base + 0.1)
         if self.open_challenges:
             base = max(0.0, base - 0.25)
+        if self.tainted_by and self.open_challenges:
+            base = max(0.0, base - 0.1)
         return round(base, 4)
 
     def merge(self, other: "ClaimNode") -> "ClaimNode":
-        """Commutative, associative, idempotent CRDT join."""
+        """Strictly commutative, associative, idempotent CRDT join."""
         if self.claim_id != other.claim_id:
             raise ValueError(f"Cannot merge distinct claims {self.claim_id} vs {other.claim_id}")
-        # Earliest author/text wins deterministically (tie-break lexicographically).
-        first_node = min((self, other), key=lambda n: (n.first_rev, n.author_id, n.text))
+        author_winner = min((self, other), key=lambda n: (n.first_rev, n.author_id))
+        text_winner = max((self, other), key=lambda n: (n.text_rev, n.text))
         supporters: dict[str, float] = dict(self.supporters)
         for aid, conf in other.supporters.items():
             supporters[aid] = max(supporters.get(aid, 0.0), float(conf))
@@ -220,13 +248,16 @@ class ClaimNode:
                 challenges[cid] = ch
         return ClaimNode(
             claim_id=self.claim_id,
-            text=first_node.text,
-            author_id=first_node.author_id,
+            text=text_winner.text,
+            author_id=author_winner.author_id,
             first_rev=min(self.first_rev, other.first_rev),
             last_rev=max(self.last_rev, other.last_rev),
+            text_rev=max(self.text_rev, other.text_rev),
             supporters=supporters,
             evidence_ids=set(self.evidence_ids) | set(other.evidence_ids),
             parent_claim_ids=set(self.parent_claim_ids) | set(other.parent_claim_ids),
+            tainted_by=set(self.tainted_by) | set(other.tainted_by),
+            superseded_by=set(self.superseded_by) | set(other.superseded_by),
             challenges=challenges,
             retracted_by=set(self.retracted_by) | set(other.retracted_by),
             verified_by=set(self.verified_by) | set(other.verified_by),
@@ -236,6 +267,7 @@ class ClaimNode:
         return {
             "claim_id": self.claim_id,
             "text": self.text,
+            "text_rev": self.text_rev,
             "author_id": self.author_id,
             "status": self.status,
             "confidence": self.confidence,
@@ -244,6 +276,8 @@ class ClaimNode:
             "supporters": dict(sorted(self.supporters.items())),
             "evidence_ids": sorted(self.evidence_ids),
             "parent_claim_ids": sorted(self.parent_claim_ids),
+            "tainted_by": sorted(self.tainted_by),
+            "superseded_by": sorted(self.superseded_by),
             "verified_by": sorted(self.verified_by),
             "retracted_by": sorted(self.retracted_by),
             "challenges": [c.to_dict() for c in sorted(self.challenges.values(), key=lambda x: x.opened_at_rev)],
@@ -273,7 +307,7 @@ class InterfaceContract:
 
 
 class ClaimGraph:
-    """CRDT collection of ClaimNodes supporting conflict-free merge."""
+    """CRDT collection of ClaimNodes supporting conflict-free merge & causal provenance queries."""
 
     def __init__(self, claims: dict[str, ClaimNode] | None = None) -> None:
         self.claims: dict[str, ClaimNode] = dict(claims or {})
@@ -299,6 +333,24 @@ class ClaimGraph:
                 out.claims[cid] = b
         return out
 
+    def descendants_of(self, root_claim_id: str) -> list[str]:
+        """Return all transitive causal descendants via `parent_claim_ids` (Airlock DAG)."""
+        children_map: dict[str, list[str]] = {}
+        for cid, node in self.claims.items():
+            for pid in node.parent_claim_ids:
+                children_map.setdefault(pid, []).append(cid)
+        visited: set[str] = {root_claim_id}
+        order: list[str] = []
+        queue: deque[str] = deque([root_claim_id])
+        while queue:
+            curr = queue.popleft()
+            for child in sorted(children_map.get(curr, [])):
+                if child not in visited:
+                    visited.add(child)
+                    order.append(child)
+                    queue.append(child)
+        return order
+
     def open_challenges(self) -> list[Challenge]:
         out: list[Challenge] = []
         for c in self.claims.values():
@@ -319,6 +371,8 @@ class ClaimGraph:
             counts[c.status] += 1
         counts["total"] = len(self.claims)
         counts["open_challenges"] = len(self.open_challenges())
+        counts["tainted"] = sum(1 for c in self.claims.values() if c.tainted_by)
+        counts["superseded"] = sum(1 for c in self.claims.values() if c.superseded_by)
         return counts
 
     def to_dict(self) -> dict[str, Any]:
@@ -331,11 +385,8 @@ class ClaimGraph:
 
 
 class SyncBlackboard:
-    """Live reactive synchronized blackboard with CRDT belief state.
-
-    All mutations increment a monotonic logical clock (`revision`), append a
-    typed `SyncEvent`, and notify waiting async subscribers immediately with
-    zero polling overhead.
+    """Live reactive synchronized blackboard with CRDT belief state,
+    Public/Private workspace partitioning, and Airlock causal quarantine.
     """
 
     def __init__(self, topic: str, *, redis_blackboard=None) -> None:
@@ -348,6 +399,10 @@ class SyncBlackboard:
         self.votes: dict[str, dict[str, Any]] = {}
         self.agent_states: dict[str, AgentState] = {}
         self.agent_outputs: dict[str, list[dict[str, Any]]] = {}
+        # Private per-agent scratchpad spaces (Salemi et al. arXiv:2510.01285;
+        # Han & Zhang arXiv:2507.01701): isolated from peers so draft reasoning
+        # never contaminates the public ClaimGraph.
+        self._private_spaces: dict[str, list[str]] = {}
         self.last_claim_rev: int = 0
         self.shutdown_reason: str | None = None
         self._redis = redis_blackboard
@@ -402,6 +457,18 @@ class SyncBlackboard:
             pass
 
     # ------------------------------------------------------------------
+    # Private per-agent scratchpad space
+    # ------------------------------------------------------------------
+
+    def write_private(self, agent_id: str, note: str) -> None:
+        clean = (note or "").strip()
+        if clean:
+            self._private_spaces.setdefault(agent_id, []).append(clean[:1000])
+
+    def read_private(self, agent_id: str) -> list[str]:
+        return list(self._private_spaces.get(agent_id, []))
+
+    # ------------------------------------------------------------------
     # Belief & coordination mutations
     # ------------------------------------------------------------------
 
@@ -425,6 +492,7 @@ class SyncBlackboard:
         confidence: float = 0.7,
         evidence_ids: list[str] | set[str] | tuple[str, ...] = (),
         parent_claim_ids: list[str] | set[str] | tuple[str, ...] = (),
+        supersedes: list[str] | set[str] | tuple[str, ...] = (),
         claim_id: str | None = None,
     ) -> tuple[ClaimNode, SyncEvent]:
         clean = " ".join((text or "").split()).strip()
@@ -436,6 +504,7 @@ class SyncBlackboard:
             author_id=agent_id,
             first_rev=next_rev,
             last_rev=next_rev,
+            text_rev=next_rev,
             supporters={agent_id: max(0.0, min(1.0, float(confidence)))},
             evidence_ids=set(evidence_ids),
             parent_claim_ids=set(parent_claim_ids),
@@ -452,8 +521,45 @@ class SyncBlackboard:
                 "text": merged.text[:300],
                 "status": merged.status,
                 "evidence_ids": sorted(merged.evidence_ids),
+                "parent_claim_ids": sorted(merged.parent_claim_ids),
                 "confidence": merged.confidence,
             },
+        )
+        for old_id in supersedes:
+            if old_id and old_id != merged.claim_id:
+                await self.supersede_claim(agent_id, old_id, merged.claim_id)
+        return merged, ev
+
+    async def supersede_claim(
+        self,
+        agent_id: str,
+        old_claim_id: str,
+        new_claim_id: str,
+    ) -> tuple[ClaimNode | None, SyncEvent]:
+        """Mark `old_claim_id` temporally superseded by `new_claim_id` (BeliefGraph / MemClaw)."""
+        existing = self.graph.claims.get(old_claim_id)
+        if existing is None:
+            ev = await self._emit(
+                "claim_superseded",
+                agent_id,
+                {"old_claim_id": old_claim_id, "new_claim_id": new_claim_id, "missing": True},
+            )
+            return None, ev
+        next_rev = self.revision + 1
+        patch = ClaimNode(
+            claim_id=existing.claim_id,
+            text=existing.text,
+            author_id=existing.author_id,
+            first_rev=existing.first_rev,
+            last_rev=next_rev,
+            text_rev=existing.text_rev,
+            superseded_by={new_claim_id},
+        )
+        merged = self.graph.upsert(patch)
+        ev = await self._emit(
+            "claim_superseded",
+            agent_id,
+            {"old_claim_id": old_claim_id, "new_claim_id": new_claim_id, "status": merged.status},
         )
         return merged, ev
 
@@ -480,6 +586,7 @@ class SyncBlackboard:
             author_id=existing.author_id,
             first_rev=existing.first_rev,
             last_rev=next_rev,
+            text_rev=existing.text_rev,
             evidence_ids=set(evidence_ids),
             verified_by={verifier_id},
         )
@@ -528,6 +635,7 @@ class SyncBlackboard:
             author_id=existing.author_id,
             first_rev=existing.first_rev,
             last_rev=next_rev,
+            text_rev=existing.text_rev,
             challenges={chid: ch},
         )
         merged = self.graph.upsert(patch)
@@ -576,18 +684,20 @@ class SyncBlackboard:
             resolved_by=agent_id,
             resolution=resolution.strip()[:400],
         )
+        refined = " ".join(updated_text.split()).strip() if (updated_text and updated_text.strip()) else ""
+        # Refined text travels strictly inside the CRDT (text_rev, text) LWW register
+        # so merging with any older replica never loses the refinement.
         patch = ClaimNode(
             claim_id=existing.claim_id,
-            text=existing.text,
+            text=refined or existing.text,
             author_id=existing.author_id,
             first_rev=existing.first_rev,
             last_rev=next_rev,
+            text_rev=next_rev if refined else existing.text_rev,
             evidence_ids=set(evidence_ids),
             challenges={challenge_id: resolved_ch},
         )
         merged = self.graph.upsert(patch)
-        if updated_text and updated_text.strip():
-            merged.text = " ".join(updated_text.split()).strip()
         self.last_claim_rev = next_rev
         ev = await self._emit(
             "crux_resolved",
@@ -597,17 +707,91 @@ class SyncBlackboard:
                 "challenge_id": challenge_id,
                 "resolution": resolved_ch.resolution,
                 "evidence_ids": sorted(merged.evidence_ids),
+                "text_rev": merged.text_rev,
                 "status": merged.status,
             },
             target_agent=ch.challenger_id,
         )
         return merged, ev
 
+    async def quarantine_descendants(
+        self,
+        root_claim_id: str,
+        *,
+        reason: str = "",
+        actor_id: str = "airlock",
+    ) -> list[str]:
+        """Airlock selective online containment (arXiv:2611.06727).
+
+        Traces horizontal causal descendants of `root_claim_id` via `parent_claim_ids`,
+        marks them `tainted_by`, and emits targeted re-verification challenges ONLY
+        to affected authors — healthy parallel branches keep running undisturbed.
+        """
+        descendants = self.graph.descendants_of(root_claim_id)
+        quarantined: list[str] = []
+        for desc_id in descendants:
+            desc = self.graph.claims.get(desc_id)
+            if desc is None or desc.status == "retracted":
+                continue
+            next_rev = self.revision + 1
+            q_reason = (
+                f"Airlock quarantine: upstream ancestor {root_claim_id} was retracted/falsified"
+                + (f" ({reason[:140]})" if reason else "")
+            )
+            chid = challenge_id_for(desc_id, actor_id, q_reason)
+            ch = Challenge(
+                challenge_id=chid,
+                claim_id=desc_id,
+                challenger_id=actor_id,
+                reason=q_reason,
+                opened_at_rev=next_rev,
+            )
+            patch = ClaimNode(
+                claim_id=desc.claim_id,
+                text=desc.text,
+                author_id=desc.author_id,
+                first_rev=desc.first_rev,
+                last_rev=next_rev,
+                text_rev=desc.text_rev,
+                tainted_by={root_claim_id},
+                challenges={chid: ch},
+            )
+            merged = self.graph.upsert(patch)
+            quarantined.append(desc_id)
+            await self._emit(
+                "airlock_quarantine",
+                actor_id,
+                {
+                    "root_claim_id": root_claim_id,
+                    "claim_id": desc_id,
+                    "challenge_id": chid,
+                    "tainted_by": sorted(merged.tainted_by),
+                    "status": merged.status,
+                },
+                target_agent=desc.author_id,
+            )
+            # Also emit claim_challenged so reactive authors subscribed to challenges wake immediately.
+            await self._emit(
+                "claim_challenged",
+                actor_id,
+                {
+                    "claim_id": desc_id,
+                    "challenge_id": chid,
+                    "reason": q_reason,
+                    "suggested_query": "",
+                    "status": merged.status,
+                },
+                target_agent=desc.author_id,
+            )
+        return quarantined
+
     async def retract_claim(
         self,
         agent_id: str,
         claim_id: str,
         reason: str = "",
+        *,
+        quarantine_dependents: bool = True,
     ) -> tuple[ClaimNode | None, SyncEvent]:
         existing = self.graph.claims.get(claim_id)
         if existing is None:
@@ -634,6 +818,7 @@ class SyncBlackboard:
             author_id=existing.author_id,
             first_rev=existing.first_rev,
             last_rev=next_rev,
+            text_rev=existing.text_rev,
             challenges=resolved_challenges,
             retracted_by={agent_id},
         )
@@ -644,6 +829,8 @@ class SyncBlackboard:
             agent_id,
             {"claim_id": claim_id, "reason": reason[:300], "status": merged.status},
         )
+        if quarantine_dependents:
+            await self.quarantine_descendants(claim_id, reason=reason, actor_id="airlock")
         return merged, ev
 
     async def publish_interface(
@@ -711,9 +898,7 @@ class SyncBlackboard:
                 continue
             if kinds is not None and ev.kind not in kinds:
                 continue
-            if target_agent is not None and ev.target_agent is not None and ev.target_agent != target_agent:
-                continue
-            if target_agent is not None and ev.target_agent is None:
+            if target_agent is not None and ev.target_agent != target_agent:
                 continue
             out.append(ev)
         return out
@@ -726,11 +911,7 @@ class SyncBlackboard:
         target_agent: str | None = None,
         timeout: float | None = None,
     ) -> tuple[int, list[SyncEvent]]:
-        """Reactive zero-polling wait for matching events after `since_rev`.
-
-        Returns `(latest_rev, matching_events)`. Always wakes immediately on
-        `shutdown_reason` so coroutines exit cleanly without hanging.
-        """
+        """Reactive zero-polling wait for matching events after `since_rev`."""
         cond = self._condition()
         deadline = (time.monotonic() + timeout) if timeout is not None else None
         async with cond:
@@ -758,12 +939,19 @@ class SyncBlackboard:
         max_chars: int = 24000,
         blind_evaluators: bool = True,
     ) -> str:
-        """Render fenced live belief-graph state + recent delta for an agent."""
+        """Render fenced public Claim Graph + agent's own private scratchpad + recent delta."""
         parts: list[str] = [
             f"## Live Synchronized Blackboard (rev={self.revision}, counts={self.graph.summary_counts()})",
             "",
         ]
-        # 1. Open challenges first (highest priority for resolution & audit)
+        # 1. Agent's own private scratchpad (never visible to other agents)
+        own_private = self.read_private(agent_id)
+        if own_private:
+            parts.append("### Your Private Scratchpad (visible only to you)")
+            parts.append(fence_agent_output(f"{agent_id}:private", "\n".join(own_private[-4:])))
+            parts.append("")
+
+        # 2. Disputed claims & open challenges (including Airlock quarantines)
         disputed = self.graph.by_status("disputed")
         if disputed:
             parts.append("### Disputed Claims & Open Challenges")
@@ -773,12 +961,13 @@ class SyncBlackboard:
                     for ch in c.open_challenges
                 )
                 ev_str = " ".join(sorted(c.evidence_ids))
-                body = f"[{c.claim_id} | author={c.author_id} | {ev_str}] {c.text}\nOpen challenges: {ch_lines}"
+                taint = f" | tainted_by={','.join(sorted(c.tainted_by))}" if c.tainted_by else ""
+                body = f"[{c.claim_id} | author={c.author_id} | {ev_str}{taint}] {c.text}\nOpen challenges: {ch_lines}"
                 parts.append(fence_agent_output(c.author_id, body))
             parts.append("")
 
-        # 2. Verified claims
-        verified = self.graph.by_status("verified")
+        # 3. Verified claims (skip superseded ones in main list)
+        verified = [c for c in self.graph.by_status("verified") if not c.superseded_by]
         if verified:
             parts.append("### Verified Claims")
             for c in verified:
@@ -788,16 +977,16 @@ class SyncBlackboard:
                 parts.append(fence_agent_output(c.author_id, body))
             parts.append("")
 
-        # 3. Proposed claims awaiting verification
-        proposed = self.graph.by_status("proposed")
+        # 4. Proposed claims awaiting verification
+        proposed = [c for c in self.graph.by_status("proposed") if not c.superseded_by]
         if proposed:
-            parts.append("### Proposed Claims (Awaiting Verification)")
+            parts.append("### Proposed Claims (Awaiting External Evidence or Independent Verification)")
             for c in proposed:
                 body = f"[{c.claim_id} | author={c.author_id} | conf={c.confidence:.2f}] {c.text}"
                 parts.append(fence_agent_output(c.author_id, body))
             parts.append("")
 
-        # 4. Published interfaces (for Mythos / multi-module sync)
+        # 5. Published interfaces (for Mythos / multi-module sync)
         if self.interfaces:
             parts.append("### Published Module Interfaces")
             for spec_id, contracts in sorted(self.interfaces.items()):
@@ -806,7 +995,7 @@ class SyncBlackboard:
                     parts.append(fence_agent_output(ct.agent_id, body))
             parts.append("")
 
-        # 5. Peer evaluator votes (hidden from evaluators when blind_evaluators=True)
+        # 6. Peer evaluator votes (hidden from evaluators when blind_evaluators=True)
         is_eval = for_role in ("critic", "fact_checker", "quality_judge")
         if self.votes and not (blind_evaluators and is_eval):
             parts.append("### Current Evaluator Votes")
@@ -815,11 +1004,14 @@ class SyncBlackboard:
                     continue
                 note = (v.get("quality_notes") or "")[:300]
                 parts.append(
-                    fence_agent_output(aid, f"role={v.get('role')} vote={v.get('quality_vote')} conf={v.get('confidence'):.2f} | {note}")
+                    fence_agent_output(
+                        aid,
+                        f"role={v.get('role')} vote={v.get('quality_vote')} conf={v.get('confidence'):.2f} | {note}",
+                    )
                 )
             parts.append("")
 
-        # 6. Incremental delta summary
+        # 7. Incremental delta summary
         delta = [e for e in self.events if e.rev > since_rev and e.kind != "agent_state"]
         if delta:
             parts.append(f"### Delta Events Since rev={since_rev} ({len(delta)} events)")

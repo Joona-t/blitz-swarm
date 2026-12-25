@@ -1,18 +1,20 @@
-"""Live Reactive Synchronized Swarm Engine (`--mode sync`, Blitz-Swarm v0.6).
+"""Live Reactive Synchronized Swarm Engine (`--mode sync`, Blitz-Swarm v0.6.1).
 
 Brings the founding BLITZ-SWARM vision ("No waves. All agents live. Shared
-live blackboard. Iterate together until consensus.") to life on top of v0.5's
-grounding, CascadeGuard, blinded evaluation, Select-Then-Patch synthesis,
-post-synthesis faithfulness audit, and G-Memory persistence.
-
-Key properties:
+live blackboard. Iterate together until consensus.") to life with 2026
+research-backed safeguards:
   1. Zero artificial Round-1 wave barrier: evaluators wake reactively the
      instant the first researcher publishes claims onto `SyncBlackboard`.
-  2. Surgical challenge-response: a challenge wakes ONLY the challenged claim's
-     author (unchallenged agents stay asleep at 0 token cost).
-  3. Bounded concurrency (`asyncio.Semaphore`) prevents CPU/RAM oversubscription.
-  4. Provable termination: hard per-agent cycle budgets, quiescence detection,
-     global wall-clock timeout, and clean `shutdown` event broadcast.
+  2. Strict claim-level grounding (ZERO citation laundering across sibling
+     key points; inline [S#] verified against EvidenceStore).
+  3. Surgical challenge-response + Airlock causal descendant quarantine
+     (arXiv:2611.06727): retracting a claim quarantines ONLY its descendants.
+  4. Peacemaker + Troublemaker structural balance (Yao et al. arXiv:2509.23055):
+     critics run with an explicit falsifier mandate against sycophantic collapse.
+  5. Composed with v0.5's `BestRoundSelector`, `tri_state_decision`,
+     Select-Then-Patch synthesis, post-synthesis audit, and G-Memory persistence.
+  6. Tracks live Effective Team Diversity (`N_eff`, arXiv:2606.02646) and
+     Evidence Alignment (Consistency Illusion check, arXiv:2606.08457).
 """
 
 from __future__ import annotations
@@ -40,9 +42,11 @@ from grounding import (
     verify_agent_output_grounding,
 )
 from mechanisms.cascade_guard import CascadeGuard
-from mechanisms.crux import _query_from_text
+from mechanisms.crux import _query_from_text, tri_state_decision
+from mechanisms.stopping import BestRoundSelector
 from metrics import METRICS_PATH, MetricsCollector
 from sync.concurrency import resolve_max_concurrency
+from sync.metrics import compute_effective_diversity, compute_evidence_alignment
 from sync.state import ClaimNode, SyncBlackboard
 
 _HANDLE_RE = re.compile(r"\[S(\d+)\]")
@@ -68,16 +72,44 @@ class SyncRunSummary:
     invocations: int
     peak_concurrency: int
     wall_clock_s: float
-    early_evaluator_start: bool  # True when an evaluator started before all researchers finished
+    early_evaluator_start: bool
     agent_cycles: dict[str, int] = field(default_factory=dict)
+    diversity: dict[str, Any] = field(default_factory=dict)
+    evidence_alignment: dict[str, Any] = field(default_factory=dict)
+    tri_state_verdict: str = "accept"
 
 
-def _extract_claims_from_output(output: dict[str, Any], *, max_claims: int = 6) -> list[tuple[str, list[str]]]:
-    """Extract (claim_text, cited_handles) pairs from a researcher output."""
+def _extract_claims_from_output(
+    output: dict[str, Any],
+    *,
+    evidence_store: EvidenceStore | None = None,
+    max_claims: int = 6,
+) -> list[tuple[str, list[str]]]:
+    """Extract (claim_text, verified_inline_handles) pairs with ZERO citation laundering.
+
+    Unlike naive output-level attribution, an uncited claim NEVER inherits [S#]
+    handles from a neighboring claim. Only explicit inline [S#] handles inside
+    the claim itself are attached — and when an EvidenceStore is populated,
+    every handle is checked against the store (and excerpt overlap when present).
+    """
     claims: list[tuple[str, list[str]]] = []
     seen: set[str] = set()
-    g_info = output.get("_grounding") or {}
-    verified_handles = set(g_info.get("cited_source_ids") or [])
+    store_nonempty = evidence_store is not None and len(evidence_store) > 0
+
+    def _valid_handles_for(clean: str) -> list[str]:
+        inline = sorted({f"S{int(m)}" for m in _HANDLE_RE.findall(clean)})
+        if not inline or not store_nonempty or evidence_store is None:
+            return inline
+        verified: list[str] = []
+        for sid in inline:
+            rec = evidence_store.get(sid)
+            if rec is None or rec.verified_status != "verified":
+                continue
+            # If the source has an excerpt/title, verify textual support when claim is substantive.
+            if (rec.excerpt or rec.title) and not evidence_store.verify_quote(sid, clean, min_overlap=0.25):
+                continue
+            verified.append(sid)
+        return verified
 
     def _add(raw: str) -> None:
         clean = " ".join((raw or "").split()).strip()
@@ -87,9 +119,7 @@ def _extract_claims_from_output(output: dict[str, Any], *, max_claims: int = 6) 
         if key in seen:
             return
         seen.add(key)
-        inline = [f"S{m}" for m in _HANDLE_RE.findall(clean)]
-        handles = sorted(set(inline) | (verified_handles if not inline and verified_handles else set()))
-        claims.append((clean[:400], handles))
+        claims.append((clean[:400], _valid_handles_for(clean)))
 
     for kp in output.get("key_points") or []:
         _add(str(kp))
@@ -107,10 +137,9 @@ def _extract_claims_from_output(output: dict[str, Any], *, max_claims: int = 6) 
 
 def _pick_claim_for_issue(issue: str, claims: list[ClaimNode]) -> ClaimNode | None:
     """Match an evaluator gap/note to the most relevant active claim."""
-    active = [c for c in claims if c.status != "retracted"]
+    active = [c for c in claims if c.status != "retracted" and not c.superseded_by]
     if not active:
         return None
-    # Explicit claim_id mention wins immediately.
     for c in active:
         if c.claim_id in issue:
             return c
@@ -120,7 +149,6 @@ def _pick_claim_for_issue(issue: str, claims: list[ClaimNode]) -> ClaimNode | No
     for c in active:
         c_words = {w.lower() for w in re.findall(r"[A-Za-z0-9]{4,}", c.text)}
         overlap = len(issue_words & c_words)
-        # Slight tie-break preference for unverified/proposed claims.
         bonus = 1 if c.status == "proposed" else 0
         score = overlap * 2 + bonus
         if score > best_score:
@@ -150,7 +178,6 @@ async def run_sync_swarm(
     backend: AgentBackend | None = None,
 ) -> SyncRunSummary:
     """Run the live reactive Agentic Synchronisation swarm (`--mode sync`)."""
-    # Lazy import from orchestrator avoids circular imports at module load time.
     import orchestrator as orch  # noqa: PLC0415
 
     run_id = datetime.now().strftime("%Y%m%d_%H%M%S")
@@ -205,6 +232,7 @@ async def run_sync_swarm(
         name="post_synthesis_audit",
     )
     blind_evaluators = bool(runtime_cfg.deliberation.blind_evaluators)
+    best_round_return = bool(runtime_cfg.deliberation.best_round_return)
 
     evidence_store = EvidenceStore()
     grounding_engine: GroundingEngine | None = None
@@ -260,7 +288,7 @@ async def run_sync_swarm(
     mc.start_round("sync_live")
 
     print(f"\n{'='*60}")
-    print(f"BLITZ-SWARM SYNC (LIVE NO-WAVES) — {topic}")
+    print(f"BLITZ-SWARM SYNC (LIVE NO-WAVES v0.6.1) — {topic}")
     print(f"{'='*60}")
     print(
         f"Agents: {len(researchers)} researchers, {len(evaluators)} evaluators, "
@@ -281,6 +309,26 @@ async def run_sync_swarm(
     challenges_raised = 0
     challenges_resolved = 0
     all_live_outputs: list[dict[str, Any]] = []
+    best_selector = BestRoundSelector(min_rounds=2)
+    snapshot_seq = 0
+
+    def _record_best_snapshot() -> None:
+        nonlocal snapshot_seq
+        snapshot_seq += 1
+        votes = list(board.votes.values())
+        ready_ratio = (
+            sum(1 for v in votes if v.get("quality_vote") == "ready") / len(votes)
+            if votes else 0.0
+        )
+        avg_c = (sum(float(v.get("confidence", 0.0)) for v in votes) / len(votes)) if votes else 0.5
+        align = compute_evidence_alignment(board)
+        best_selector.record(
+            snapshot_seq,
+            quality_score=round(avg_c * 10.0, 3),
+            grounding_ratio=align.grounded_claim_ratio if grounding_enabled else align.verified_claim_ratio,
+            consensus_ratio=ready_ratio,
+            outputs=list(all_live_outputs),
+        )
 
     async def _call_bounded(agent: BlitzAgent, ctx: str, task_text: str) -> dict[str, Any]:
         nonlocal active_calls, peak_concurrency, invocations
@@ -306,7 +354,6 @@ async def run_sync_swarm(
 
     async def _researcher_worker(agent: BlitzAgent) -> None:
         nonlocal challenges_resolved
-        # 1. Per-subtopic grounding (concurrent, zero wave barrier)
         if grounding_enabled and grounding_engine is not None:
             try:
                 guard_resolved = resolve_model("guard", selected_backend, runtime_cfg)
@@ -327,8 +374,11 @@ async def run_sync_swarm(
             except Exception:
                 pass
 
-        # 2. Initial research dive -> immediate ClaimGraph publication
         agent_cycles[agent.id] += 1
+        seen_peer_claim_ids = [
+            c.claim_id for c in board.graph.claims.values()
+            if c.status == "verified" and not c.superseded_by
+        ][:6]
         ev_ctx = evidence_store.format_context() if (grounding_enabled and len(evidence_store) > 0) else ""
         peer_ctx = board.render_sync_context(
             for_role=agent.role, agent_id=agent.id, since_rev=0, max_chars=context_budget // 2,
@@ -337,8 +387,9 @@ async def run_sync_swarm(
         task_text = (
             f"Research and analyze: {topic}\n\n"
             "You are running live on a shared synchronized blackboard. "
-            "Cite verified [S#] handles when available and emit crisp, atomic key_points "
-            "so peer evaluators can immediately verify or challenge individual claims."
+            "Attach explicit inline [S#] handles to EVERY individual key_point supported by "
+            "retrieved evidence (uncited points remain unverified proposals). Focus on orthogonal "
+            "evidence not already covered by peer claims."
         )
         out = await _call_bounded(agent, init_ctx, task_text)
         if grounding_enabled and not out.get("_error"):
@@ -352,23 +403,28 @@ async def run_sync_swarm(
             if guard is not None and g_info.get("verified_claims"):
                 guard.seed_verified_claims(g_info["verified_claims"], round_n=0)
 
-        guarded = orch._apply_guard(guard, [out], agent_cycles[agent.id])
-        out = guarded[0]
+        out = orch._apply_guard(guard, [out], agent_cycles[agent.id])[0]
         await board.record_agent_output(agent.id, out)
         all_live_outputs.append(out)
 
         if not out.get("_error") and not out.get("_blocked"):
             conf = float(out.get("confidence") or 0.7)
-            for c_text, handles in _extract_claims_from_output(out):
+            for c_text, handles in _extract_claims_from_output(
+                out, evidence_store=evidence_store if grounding_enabled else None,
+            ):
                 await board.propose_claim(
-                    agent.id, c_text, confidence=conf, evidence_ids=handles,
+                    agent.id,
+                    c_text,
+                    confidence=conf,
+                    evidence_ids=handles,
+                    parent_claim_ids=seen_peer_claim_ids,
                 )
 
         initial_research_done.add(agent.id)
         cursor = board.revision
         await board.set_agent_state(agent.id, "waiting")
 
-        # 3. Reactive challenge-response loop (wakes ONLY when own claims are challenged)
+        # Reactive challenge-response loop (wakes ONLY on challenges targeting this researcher)
         while agent_cycles[agent.id] < effective_cycles and board.shutdown_reason is None:
             cursor, events = await board.wait_for_events(
                 cursor,
@@ -379,7 +435,6 @@ async def run_sync_swarm(
             if board.shutdown_reason is not None or not events:
                 break
 
-            # Gather open challenges targeting this researcher's claims
             open_for_me = [
                 (c, ch)
                 for c in board.graph.claims.values()
@@ -389,7 +444,6 @@ async def run_sync_swarm(
             if not open_for_me:
                 continue
 
-            # Optional targeted re-retrieval for challenged queries
             if grounding_enabled and grounding_engine is not None:
                 queries = [
                     (ch.suggested_query or _query_from_text(ch.reason, topic), grounding_engine.providers[0])
@@ -414,7 +468,7 @@ async def run_sync_swarm(
             defend_task = (
                 f"Respond to live peer challenges on: {topic}\n\n"
                 f"Challenges targeting YOUR claims:\n{ch_lines}\n\n"
-                "For each challenged claim, either supply verified [S#] evidence and a refined "
+                "For each challenged claim, either supply explicit inline [S#] evidence and a refined "
                 "statement, OR explicitly state 'retract' if the claim cannot be supported."
             )
             resp = await _call_bounded(agent, "\n\n".join(p for p in (ev_ctx, sync_ctx) if p), defend_task)
@@ -432,23 +486,31 @@ async def run_sync_swarm(
 
             if not resp.get("_error") and not resp.get("_blocked"):
                 resp_text = str(resp.get("findings") or "")
-                g_handles = set((resp.get("_grounding") or {}).get("cited_source_ids") or [])
-                inline_handles = {f"S{m}" for m in _HANDLE_RE.findall(resp_text)}
-                new_handles = sorted(g_handles | inline_handles)
                 retracted = bool(_RETRACT_RE.search(resp_text)) or float(resp.get("confidence") or 0.0) < 0.35
-                updated_kps = [str(kp) for kp in (resp.get("key_points") or []) if str(kp).strip()]
+                extracted_kps = _extract_claims_from_output(
+                    resp, evidence_store=evidence_store if grounding_enabled else None,
+                )
+                resp_inline = sorted({f"S{int(m)}" for m in _HANDLE_RE.findall(resp_text)})
+                if grounding_enabled and len(evidence_store) > 0:
+                    resp_inline = [sid for sid in resp_inline if evidence_store.has(sid)]
+
                 for idx, (c, ch) in enumerate(open_for_me):
                     if retracted:
+                        # Triggers Airlock quarantine on any causal descendants automatically!
                         await board.retract_claim(agent.id, c.claim_id, reason=resp_text[:240])
                     else:
-                        refined = updated_kps[idx] if idx < len(updated_kps) else None
+                        refined_text: str | None = None
+                        claim_handles: list[str] = list(resp_inline)
+                        if idx < len(extracted_kps):
+                            refined_text, kp_handles = extracted_kps[idx]
+                            claim_handles = sorted(set(kp_handles) | set(resp_inline))
                         await board.resolve_challenge(
                             agent.id,
                             c.claim_id,
                             ch.challenge_id,
                             resolution=(resp_text or "Evidence supplied")[:300],
-                            evidence_ids=new_handles,
-                            updated_text=refined,
+                            evidence_ids=claim_handles,
+                            updated_text=refined_text,
                         )
                     challenges_resolved += 1
             cursor = board.revision
@@ -461,6 +523,9 @@ async def run_sync_swarm(
         cursor = 0
         await board.set_agent_state(agent.id, "waiting")
         trigger_kinds = {"claim_proposed", "claim_endorsed", "crux_resolved", "claim_retracted"}
+        # Peacemaker + Troublemaker balance (Yao et al. arXiv:2509.23055):
+        # critics act as adversarial falsifiers to prevent sycophantic disagreement collapse.
+        is_troublemaker = agent.role == "critic"
 
         while eval_cycles_done[agent.id] < effective_cycles and board.shutdown_reason is None:
             cursor, events = await board.wait_for_events(
@@ -471,7 +536,6 @@ async def run_sync_swarm(
             if board.shutdown_reason is not None or not events:
                 break
 
-            # Coalesce bursts of simultaneous claim posts briefly to avoid thrash.
             if effective_coalesce_s > 0:
                 await asyncio.sleep(effective_coalesce_s)
                 more = board.delta_since(cursor, kinds=trigger_kinds)
@@ -481,7 +545,6 @@ async def run_sync_swarm(
             if board.shutdown_reason is not None:
                 break
 
-            # Track whether this evaluator began live work BEFORE all researchers finished.
             if len(initial_research_done) < len(researchers):
                 early_evaluator_start = True
 
@@ -497,11 +560,20 @@ async def run_sync_swarm(
                 max_chars=context_budget,
                 blind_evaluators=blind_evaluators,
             )
+            role_directive = (
+                "TROUBLEMAKER / FALSIFIER MANDATE: Actively seek counterexamples, missing "
+                "trade-offs, ungrounded leaps, and reasoning contradictions. Never rubber-stamp "
+                "unverified claims."
+                if is_troublemaker
+                else "INDEPENDENT VERIFIER MANDATE: Verify claims strictly against [S#] evidence "
+                "and logical consistency; confirm whether open cruxes are genuinely resolved."
+            )
             eval_task = (
                 f"Live-evaluate the synchronized Claim Graph on: {topic}\n\n"
-                "You are blinded to peer evaluator votes. Verify claims against [S#] evidence, "
-                "flag specific contradictions/gaps in gaps_identified or quality_notes (mentioning "
-                "claim IDs like cl_... when possible), and vote 'ready' only when active claims are solid."
+                f"{role_directive}\n"
+                "You are blinded to peer evaluator votes. Flag specific contradictions/gaps in "
+                "gaps_identified or quality_notes (mentioning claim IDs like cl_... when possible), "
+                "and vote 'ready' only when active claims are solid."
             )
             out = await _call_bounded(agent, "\n\n".join(p for p in (ev_ctx, sync_ctx) if p), eval_task)
             out = orch._apply_guard(guard, [out], eval_cycles_done[agent.id])[0]
@@ -545,13 +617,13 @@ async def run_sync_swarm(
                 dissent=dissent,
                 evaluated_rev=eval_rev,
             )
+            _record_best_snapshot()
             cursor = board.revision
             await board.set_agent_state(agent.id, "waiting")
 
         await board.set_agent_state(agent.id, "done")
 
     async def _convergence_watcher() -> tuple[str, bool, bool]:
-        """Monitor SyncBlackboard state transitions and terminate on convergence or quiescence."""
         cursor = 0
         deadline = t_start + effective_timeout_s
         while True:
@@ -565,7 +637,6 @@ async def run_sync_swarm(
             votes_list = list(board.votes.values())
             max_ec = max(eval_cycles_done.values(), default=0)
 
-            # Check if every active evaluator has evaluated the latest claim revision.
             active_evals = [a.id for a in evaluators if board.agent_states.get(a.id) != "errored"]
             all_evals_current = (
                 bool(active_evals)
@@ -583,8 +654,13 @@ async def run_sync_swarm(
                     await board.signal_shutdown("holdout_override")
                     return "holdout_override", True, True
 
-            # Quiescence check: all initial research done, nobody actively working,
-            # and no pending work any agent can still pick up within its cycle cap.
+            # Overthinking collapse early stop via BestRoundSelector (v0.5 WP2)
+            if all_init_done and not open_ch and max_ec >= 2:
+                should_stop_now, stop_why = best_selector.should_stop()
+                if should_stop_now and stop_why == "overthinking_regression":
+                    await board.signal_shutdown("overthinking_regression")
+                    return "overthinking_regression", check_consensus(votes_list), False
+
             nobody_working = all(
                 board.agent_states.get(a.id) in ("waiting", "done", "errored")
                 for a in researchers + evaluators
@@ -635,10 +711,26 @@ async def run_sync_swarm(
     avg_conf = (sum(float(v.get("confidence", 0.0)) for v in votes_list) / len(votes_list)) if votes_list else 0.0
     mc.record_consensus_state("sync_live", ready_count, len(votes_list), avg_conf)
 
+    diversity = compute_effective_diversity(board)
+    alignment = compute_evidence_alignment(board)
+    tri_verdict = tri_state_decision(
+        score=avg_conf * 10.0,
+        confidence=avg_conf,
+        grounding_ratio=alignment.grounded_claim_ratio if grounding_enabled else alignment.verified_claim_ratio,
+        has_fabricated_citations=False,
+    )
+
+    # Best-round return selection if overthinking regression occurred
+    selected_outputs = all_live_outputs
+    if best_round_return:
+        best_snap = best_selector.best()
+        if best_snap is not None and best_snap.outputs and convergence_reason == "overthinking_regression":
+            selected_outputs = best_snap.outputs
+
     # --- FINALIZE: Synthesize from the converged ClaimGraph + EvidenceStore ---
     mc.start_round("synthesis")
-    researcher_outputs = [o for o in all_live_outputs if o.get("role") == "researcher" and not o.get("_error")]
-    eval_outputs = [o for o in all_live_outputs if o.get("role") in ("critic", "fact_checker", "quality_judge")]
+    researcher_outputs = [o for o in selected_outputs if o.get("role") == "researcher" and not o.get("_error")]
+    eval_outputs = [o for o in selected_outputs if o.get("role") in ("critic", "fact_checker", "quality_judge")]
 
     synth_context = board.render_sync_context(
         for_role="synthesizer", agent_id="synthesizer", since_rev=0, max_chars=context_budget, blind_evaluators=False,
@@ -648,7 +740,7 @@ async def run_sync_swarm(
 
     synth_task = (
         f"Synthesize the live synchronized Claim Graph on: {topic}\n\n"
-        "Integrate all verified claims, preserve [S#] citations verbatim, omit retracted claims, "
+        "Integrate all verified claims, preserve [S#] citations verbatim, omit retracted or superseded claims, "
         "and clearly surface any remaining disputed claims or dissenting views."
     )
     if not consensus_reached:
@@ -700,6 +792,13 @@ async def run_sync_swarm(
         synth_output["findings"] = post_audit_report.annotated_text
         synth_output["_post_audit"] = post_audit_report.to_dict()
         post_audit_appendix = format_post_audit_appendix(post_audit_report, evidence_store)
+        if post_audit_report.fabricated_source_ids or post_audit_report.fabricated_external:
+            tri_verdict = tri_state_decision(
+                score=avg_conf * 10.0,
+                confidence=avg_conf,
+                grounding_ratio=alignment.grounded_claim_ratio if grounding_enabled else alignment.verified_claim_ratio,
+                has_fabricated_citations=True,
+            )
 
     all_rounds = [all_live_outputs, synth_outputs]
     mc.record_consensus_result(max(agent_cycles.values(), default=1), consensus_reached, override_applied)
@@ -714,16 +813,19 @@ async def run_sync_swarm(
     except Exception:
         pass
 
-    # Append Synchronized Claim Graph summary section
     counts = board.graph.summary_counts()
     sync_section_lines = [
         "## Agentic Synchronisation Summary",
         "",
-        f"- **Convergence:** `{convergence_reason}` (consensus={'yes' if consensus_reached else 'no'})",
+        f"- **Convergence:** `{convergence_reason}` | tri-state: `{tri_verdict}` (consensus={'yes' if consensus_reached else 'no'})",
         f"- **Blackboard Revisions:** {board.revision} ({len(board.events)} events)",
         f"- **Claims:** {counts['total']} total — {counts['verified']} verified, {counts['disputed']} disputed, "
-        f"{counts['proposed']} proposed, {counts['retracted']} retracted",
+        f"{counts['proposed']} proposed, {counts['retracted']} retracted (tainted={counts['tainted']}, superseded={counts['superseded']})",
         f"- **Challenges:** {challenges_raised} raised, {challenges_resolved} resolved",
+        f"- **Effective Diversity (Ringelmann check):** N_eff={diversity.n_effective}/{diversity.n_researchers} "
+        f"(ratio={diversity.diversity_ratio:.2f}, warning={'YES' if diversity.ringelmann_warning else 'no'})",
+        f"- **Evidence Alignment (Consistency Illusion check):** verified={alignment.verified_claim_ratio:.0%}, "
+        f"grounded={alignment.grounded_claim_ratio:.0%}, warning={'YES' if alignment.consistency_illusion_warning else 'no'}",
         f"- **Execution:** {invocations} invocations, peak concurrency {peak_concurrency}/{effective_concurrency}, "
         f"early live evaluation={'yes' if early_evaluator_start else 'no'}",
         "",
@@ -744,9 +846,13 @@ async def run_sync_swarm(
     )
     filepath = orch.save_output(topic, final_doc)
     trace_path = filepath.with_suffix(".sync_trace.json")
+    trace_payload = board.snapshot()
+    trace_payload["diversity"] = diversity.to_dict()
+    trace_payload["evidence_alignment"] = alignment.to_dict()
+    trace_payload["tri_state_verdict"] = tri_verdict
     try:
         filepath.with_suffix(".rounds.json").write_text(json.dumps(all_rounds, default=str), encoding="utf-8")
-        trace_path.write_text(json.dumps(board.snapshot(), indent=2, default=str), encoding="utf-8")
+        trace_path.write_text(json.dumps(trace_payload, indent=2, default=str), encoding="utf-8")
         if grounding_enabled and len(evidence_store) > 0:
             evidence_store.save(filepath.with_suffix(".evidence.json"))
         if post_audit_report is not None:
@@ -759,8 +865,11 @@ async def run_sync_swarm(
     wall_clock_s = round(time.monotonic() - t_start, 3)
     print(f"\n{'='*60}")
     print(f"SYNC OUTPUT SAVED: {filepath}")
-    print(f"Trace: {trace_path} | Revisions: {board.revision} | Reason: {convergence_reason}")
-    print(f"Claims: {counts} | Peak concurrency: {peak_concurrency}/{effective_concurrency} | Wall: {wall_clock_s:.2f}s")
+    print(f"Trace: {trace_path} | Revisions: {board.revision} | Reason: {convergence_reason} ({tri_verdict})")
+    print(
+        f"Claims: {counts} | N_eff={diversity.n_effective}/{diversity.n_researchers} "
+        f"| Peak concurrency: {peak_concurrency}/{effective_concurrency} | Wall: {wall_clock_s:.2f}s"
+    )
     print(f"Metrics: {METRICS_PATH}")
     print(f"{'='*60}\n")
 
@@ -782,4 +891,7 @@ async def run_sync_swarm(
         wall_clock_s=wall_clock_s,
         early_evaluator_start=early_evaluator_start,
         agent_cycles=dict(agent_cycles),
+        diversity=diversity.to_dict(),
+        evidence_alignment=alignment.to_dict(),
+        tri_state_verdict=tri_verdict,
     )
